@@ -2,183 +2,96 @@
 
 # COALAI
 
-**Cost-Optimized AI Infrastructure**
+**A cost-aware gateway for LLM applications**
 
-*Production-grade AI execution infrastructure for reliable, cost-aware LLM and agent workloads.*
+Route OpenAI-compatible chat requests through local or optional hosted models, with tenant keys, quotas, retries, provider fallback, and durable usage records.
 
 [![CI](https://github.com/ARYANRAJ1121/COALAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ARYANRAJ1121/COALAI/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green)
-![License](https://img.shields.io/badge/license-MIT-blue)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
 
 ---
 
-## What is COALAI?
+## Why COALAI?
 
-COALAI is an **AI gateway and infrastructure platform** that sits between your application and LLM providers. It handles everything that every AI-powered application needs but shouldn't have to build itself:
+Every AI application eventually needs provider routing, access control, quotas, reliability handling, and usage tracking. COALAI puts those concerns behind one API so an application can call a single gateway instead of integrating each provider directly.
 
-- **Auth** — API key management with tenant isolation
-- **Rate limiting** — per-tenant RPM/RPD enforcement
-- **Durable accounting** — every request is durably recorded before a response is returned
-- **Reliability** — retry with exponential backoff, jitter, and Retry-After support
-- **Provider abstraction** — swap or fallback between LLM providers without changing your app
-- **OpenAI-compatible API** — drop-in replacement; no SDK changes needed
+- **OpenAI-compatible chat endpoint** — use the familiar `/v1/chat/completions` request format.
+- **Local-first inference** — Ollama runs models on your machine; development can run without paid inference APIs.
+- **Optional provider fallback** — enable Groq or OpenRouter and route the default model through an ordered chain.
+- **Tenant API keys and rate limits** — provision keys with per-tenant request limits.
+- **Durable usage accounting** — non-streaming requests are recorded before success is returned; streaming requests start with a pending record and are finalized after completion.
+- **Reliability and visibility** — retries, circuit breaking, structured logs, Prometheus metrics, and Grafana dashboards.
 
-> COALAI runs **fully local** with Ollama — no paid API keys required for development or demos.
+> COALAI is an active, early-stage project. Some features in the roadmap are partial or planned; see [Project status](#project-status).
 
----
+## How it fits together
 
-## Architecture
+```text
+Your app ── OpenAI-compatible API ──> COALAI ──> Ollama (local)
+                                         ├─────> Groq (optional)
+                                         └─────> OpenRouter (optional)
 
-```
-Client
-  │  Bearer <api_key>
-  ▼
-┌─────────────────────────────────────────────┐
-│              COALAI Gateway                  │
-│                                             │
-│  Auth → Rate Limit → Resolve Model          │
-│       → Execute (+ Retry)                   │
-│       → Account (durable write)             │
-│       → Respond                             │
-└────────────────┬────────────────────────────┘
-                 │
-         ┌───────────────┴────────────────┐
-         │                                │
- Ollama (local primary)      Groq / OpenRouter (optional)
-         │                                │
-         └───────────────┬────────────────┘
-                         │
-                 PostgreSQL + Redis
-              (usage ledger, auth cache,
-                   rate limits)
+                         PostgreSQL: tenants and usage records
+                         Redis: cache and rate-limit support
 ```
 
-### Key Design Decisions
-
-| Decision | What & Why |
-|---|---|
-| **Strong accounting consistency** | A `200 OK` is never returned unless a durable accounting row exists in PostgreSQL. If the write fails, COALAI returns `503` rather than silently losing usage data. |
-| **Fail-open Redis** | Redis failures never block requests. Rate limiting, auth cache, and circuit breaker all degrade gracefully if Redis is down. |
-| **Unified error taxonomy** | All internal errors are `COALAIError` with a typed `error_type`. Provider-specific exceptions never cross adapter boundaries. |
-| **Default-route fallback** | The `default` alias and configured default Ollama model use the ordered fallback chain. Other explicit model IDs use their registered route or Ollama directly. |
-| **Streaming accounting** | A `PENDING` row is committed before any stream chunk is sent, then updated with usage after the stream ends. A background reconciliation worker for rows that remain pending is still planned. |
-| **No Admin HTTP API in MVP** | Tenants and keys are provisioned via CLI script. Reduces attack surface and scope for Milestone 1. |
-
----
-
-## Project Structure
-
-```
-COALAI/
-├── src/coalai/
-│   ├── config.py                  # All config from env vars (pydantic-settings)
-│   ├── main.py                    # FastAPI app factory + lifespan
-│   ├── models/
-│   │   ├── contracts.py           # Domain types: Message, TenantContext, ExecutionResult...
-│   │   └── errors.py              # COALAIError taxonomy
-│   ├── auth/
-│   │   └── service.py             # API key verification (Redis cache → Postgres fallback)
-│   ├── cache/
-│   │   └── redis_client.py        # Fail-open Redis wrapper
-│   ├── db/
-│   │   ├── models.py              # SQLAlchemy 2.0 ORM models
-│   │   └── session.py             # Async engine + session management
-│   ├── providers/
-│   │   ├── base.py                # LLMProvider protocol
-│   │   └── ollama.py              # Ollama adapter (streaming + non-streaming)
-│   ├── reliability/
-│   │   └── retry.py               # Exponential backoff with jitter
-│   ├── accounting/
-│   │   └── service.py             # Durable two-phase accounting writes
-│   ├── gateway/
-│   │   ├── schemas.py             # Pydantic request/response schemas
-│   │   ├── pipeline.py            # Stage-based request pipeline
-│   │   └── router.py              # FastAPI route handlers
-│   └── observability/
-│       └── logging.py             # structlog JSON logging
-├── migrations/                    # Alembic async migrations
-├── scripts/
-│   └── provision.py               # CLI: create tenants + issue API keys
-├── tests/
-│   ├── unit/                      # Unit tests; no infrastructure required
-│   └── integration/               # PostgreSQL-backed gateway tests; Ollama is mocked
-├── Dockerfile
-├── docker-compose.yml
-└── pyproject.toml
-```
-
----
+COALAI can run entirely on local inference with Ollama. PostgreSQL and Redis are used by the gateway infrastructure. Hosted providers are optional and require their own credentials and are subject to their providers' terms and limits.
 
 ## Quickstart
 
-### Prerequisites
+### Requirements
 
-- [Docker](https://docs.docker.com/get-docker/) + Docker Compose
-- Python 3.11+
+- Docker with Docker Compose
+- Python 3.11 or newer
+- Enough memory and disk space for the Ollama model you choose
 
-### 1. Start infrastructure
+### 1. Start the dependencies
 
 ```bash
 docker compose up -d postgres redis ollama
 ```
 
-### 2. Pull a model into Ollama
+### 2. Download a local model
 
 ```bash
-# Lightweight model for dev (~2GB)
 docker exec coalai_ollama ollama pull llama3.2:3b
-
-# Tiny model for CI / low-RAM machines (~400MB)
-docker exec coalai_ollama ollama pull qwen2.5:0.5b
 ```
 
-### 3. Set up the Python environment
+For a smaller model, try `qwen2.5:0.5b` if it is available for your hardware.
+
+### 3. Install COALAI and configure it
 
 ```bash
-pip install -e ".[dev]"
+python -m venv .venv
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+# macOS / Linux: source .venv/bin/activate
+
+python -m pip install -e ".[dev]"
+Copy-Item .env.example .env  # PowerShell
 ```
 
-### 4. Configure environment
+On macOS or Linux, use `cp .env.example .env` instead of `Copy-Item`. The example configuration uses local PostgreSQL, Redis, and Ollama defaults. Adjust `.env` if your setup differs.
 
-```bash
-cp .env.example .env
-# Edit .env if your ports differ from defaults
-```
-
-### 5. Run database migrations
+### 4. Migrate the database and create an API key
 
 ```bash
 alembic upgrade head
+python scripts/provision.py --name "my-app"
 ```
 
-### 6. Create a tenant and get an API key
+The provisioning command prints the API key once. Save it securely; COALAI stores a hash and cannot show the raw key again.
 
-```bash
-python scripts/provision.py create --name "my-app"
-```
-
-Output:
-```
-✅  Tenant created successfully
-   Tenant ID : xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-
-🔑  API Key (shown ONCE — store this securely):
-
-   coal_sk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-   Authorization header:  Bearer coal_sk_xxxx...
-```
-
-### 7. Start the gateway
+### 5. Run the gateway
 
 ```bash
 uvicorn coalai.main:app --reload --port 8000
 ```
 
-### 8. Make a request
+### 6. Send a chat request
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
@@ -186,192 +99,98 @@ curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "llama3.2:3b",
-    "messages": [{"role": "user", "content": "Hello!"}]
+    "messages": [{"role": "user", "content": "Hello from COALAI"}]
   }'
 ```
 
----
+Use `"model": "default"` to select the configured default route. Add `"stream": true` for server-sent event streaming.
 
-## API Reference
+## API
 
 ### `POST /v1/chat/completions`
 
-OpenAI-compatible chat completion. Accepts the same request body as the OpenAI API.
+Accepts an OpenAI-style chat completion request, including `model`, `messages`, `stream`, `max_tokens`, and `temperature`. Responses include a `coalai` object with request and trace IDs, the provider and model used, fallback status, and latency details.
 
-**Request**
+### Health and metrics
 
-```json
-{
-  "model": "llama3.2:3b",
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user",   "content": "What is 2 + 2?"}
-  ],
-  "stream": false,
-  "max_tokens": 256,
-  "temperature": 0.7
-}
+- `GET /health` — process liveness.
+- `GET /ready` — readiness status for PostgreSQL and Redis.
+- `GET /metrics` — Prometheus metrics.
+
+### Authentication errors
+
+Errors use a consistent structure with an `error_type`, message, and request ID. Common statuses include `401` for invalid API keys, `429` for quota limits, `503` when accounting cannot be durably written or all provider attempts fail, and `504` for provider timeouts.
+
+## Optional hosted providers
+
+Ollama is enabled by default. To add hosted fallbacks, set the provider's `*_ENABLED=true` flag and API key in `.env`:
+
+```dotenv
+GROQ_ENABLED=true
+GROQ_API_KEY=your_key
+
+OPENROUTER_ENABLED=true
+OPENROUTER_API_KEY=your_key
 ```
 
-**Response**
-
-```json
-{
-  "id": "chatcmpl-<uuid>",
-  "object": "chat.completion",
-  "model": "llama3.2:3b",
-  "choices": [{
-    "index": 0,
-    "message": {"role": "assistant", "content": "2 + 2 = 4."},
-    "finish_reason": "stop"
-  }],
-  "usage": {
-    "prompt_tokens": 24,
-    "completion_tokens": 9,
-    "total_tokens": 33
-  },
-  "coalai": {
-    "request_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-    "trace_id": "abc123",
-    "provider_used": "ollama",
-    "model_used": "llama3.2:3b",
-    "fallback_triggered": false,
-    "attempt_number": 1,
-    "cache_hit": false,
-    "cache_type": null,
-    "estimated_cost_usd": 0.0,
-    "gateway_latency_ms": 12.4,
-    "provider_latency_ms": 840.2,
-    "total_latency_ms": 852.6,
-    "ttft_ms": null
-  }
-}
-```
-
-The `coalai` field is included in every response and provides observability data for debugging and cost tracking.
-
-### `GET /health`
-
-Liveness probe. Returns `200` if the process is running.
-
-### `GET /ready`
-
-Readiness probe. Returns `200` only when both PostgreSQL and Redis are reachable.
-
-```json
-{"status": "ready", "postgres": true, "redis": true}
-```
-
-### Error Responses
-
-All errors return a consistent JSON shape:
-
-```json
-{
-  "error": {
-    "error_type": "authentication_failed",
-    "message": "Invalid API key",
-    "request_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-  }
-}
-```
-
-| `error_type` | HTTP | Meaning |
-|---|---|---|
-| `authentication_failed` | 401 | Missing, malformed, revoked, or expired API key |
-| `authorization_failed` | 403 | Tenant account inactive |
-| `rate_limited` | 429 | Per-tenant RPM quota exceeded |
-| `validation_error` | 422 | Invalid request body |
-| `provider_timeout` | 504 | Ollama did not respond in time |
-| `provider_rate_limited` | 429 | Provider returned 429 |
-| `provider_server_error` | 502 | Provider returned 5xx |
-| `accounting_write_failed` | 503 | Durable accounting write failed (accounting invariant) |
-| `all_providers_failed` | 503 | All retry attempts exhausted |
-
----
+The default route is ordered Ollama → Groq → OpenRouter, including only providers that are enabled and configured. Hosted inference is optional; COALAI itself does not provide free API credits, and each provider controls its own model access, quotas, and pricing.
 
 ## Configuration
 
-All configuration is via environment variables. Copy `.env.example` to `.env`.
-
-| Variable | Default | Description |
+| Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+asyncpg://coalai:coalai@localhost:5432/coalai` | PostgreSQL connection string |
-| `REDIS_URL` | `redis://localhost:6379/0` | Redis connection string |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint |
-| `OLLAMA_DEFAULT_MODEL` | `llama3.2:3b` | Fallback model when none specified |
-| `GROQ_ENABLED` / `GROQ_API_KEY` | `false` / empty | Opt in to Groq as a fallback provider |
-| `OPENROUTER_ENABLED` / `OPENROUTER_API_KEY` | `false` / empty | Opt in to OpenRouter as a fallback provider |
-| `PROVIDER_TIMEOUT_SECONDS` | `30.0` | Provider call timeout |
-| `PROVIDER_STREAMING_TIMEOUT_SECONDS` | `300.0` | Streaming timeout |
-| `RETRY_MAX_ATTEMPTS` | `3` | Max retry attempts per request |
-| `API_KEY_CACHE_TTL_SECONDS` | `300` | Redis TTL for verified key cache |
-| `APP_DEBUG` | `false` | Enables SQL logging and `/docs` |
+| `DATABASE_URL` | `postgresql+asyncpg://coalai:coalai@localhost:5432/coalai` | PostgreSQL connection |
+| `REDIS_URL` | `redis://localhost:6379/0` | Redis connection |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
+| `OLLAMA_DEFAULT_MODEL` | `llama3.2:3b` | Local default model |
+| `GROQ_ENABLED` / `GROQ_API_KEY` | `false` / empty | Optional Groq fallback |
+| `OPENROUTER_ENABLED` / `OPENROUTER_API_KEY` | `false` / empty | Optional OpenRouter fallback |
+| `PROVIDER_TIMEOUT_SECONDS` | `30.0` | Non-streaming provider timeout |
+| `PROVIDER_STREAMING_TIMEOUT_SECONDS` | `300.0` | Streaming provider timeout |
+| `RETRY_MAX_ATTEMPTS` | `3` | Retry attempts per route target |
+| `APP_DEBUG` | `false` | Debug logging and API docs |
 
----
+See [`.env.example`](.env.example) for all settings.
 
-## Provisioning CLI
-
-```bash
-# Create a new tenant + API key
-python scripts/provision.py create --name "my-app" --rpm 120 --rpd 50000
-
-# List all tenants
-python scripts/provision.py list
-
-# Issue a new key for an existing tenant
-python scripts/provision.py issue-key --tenant-id <uuid> --label "prod-server"
-```
-
----
-
-## Running Tests
+## Provisioning
 
 ```bash
-# Unit tests — no infrastructure needed
-pytest tests/unit/ -v
+# Create a tenant and issue its first API key
+python scripts/provision.py --name "my-app"
 
-# Integration tests — requires PostgreSQL; Ollama is mocked
-pytest tests/integration/ -v -m integration
+# Customize the key label and tenant limits
+python scripts/provision.py --name "my-app" --key-label "dev" --rpm 120 --rpd 50000
 
-# All tests with coverage
-pytest --cov=src/coalai --cov-report=term-missing
+# List tenants
+python scripts/provision.py --list
 ```
 
----
-
-## Running with Docker Compose (full stack)
+## Development
 
 ```bash
-# Start everything
-docker compose up -d
+# Unit tests (no external services required)
+pytest tests/unit/ -q
 
-# Apply migrations
-docker compose exec app alembic upgrade head
+# Integration tests (requires PostgreSQL; provider calls are mocked)
+pytest tests/integration/ -m integration -q
 
-# Create a tenant
-docker compose exec app python scripts/provision.py create --name "demo"
-
-# Tail logs
-docker compose logs -f app
 ```
 
----
+The CI workflow runs unit tests and PostgreSQL-backed integration tests on pushes and pull requests.
 
-## Roadmap
+## Project status
 
-| Milestone | Status | Description |
+| Area | Status | Notes |
 |---|---|---|
-| **M1 — Iron Path** | ✅ **Complete** | Auth, Ollama provider, durable accounting, retry, gateway |
-| M2 — Observability | 🟡 **Partial** | Prometheus metrics and Grafana dashboard exist; OTEL tracing and multi-worker metrics remain |
-| M3 — Exact Cache | 🔜 | Redis exact-match response caching |
-| M4 — Semantic Cache | 🔜 | Embedding-based semantic cache with pgvector |
-| M5 — Multi-Provider | 🟡 **Partial** | Ollama, Groq, and OpenRouter adapters exist; provider-aware policy routing and broader adapter coverage remain |
-| M6 — Circuit Breaker | 🟡 **Partial** | In-process circuit breaker exists; shared state for multi-worker deployments remains |
-| M7 — Budget Control | 🔜 | Monetary budget enforcement per tenant |
-| M8 — Admin API | 🔜 | HTTP control plane for tenant/key management |
+| Gateway, tenant auth, quotas, and accounting | Implemented | OpenAI-compatible chat endpoint; PostgreSQL-backed usage records |
+| Local and hosted provider adapters | Implemented | Ollama, Groq, and OpenRouter; hosted providers are opt-in |
+| Retries, fallback, and circuit breaking | Implemented / partial | In-process circuit breaker; shared multi-worker state remains future work |
+| Metrics and dashboards | Partial | Prometheus and Grafana are included; distributed metrics and OpenTelemetry tracing remain future work |
+| Response caching | Planned | Exact-match cache, then semantic cache |
+| Tenant budget enforcement | Planned | Monetary budgets and policy controls |
+| Admin HTTP API | Planned | Tenant and key management control plane |
 
----
+See [GitHub issues](https://github.com/ARYANRAJ1121/COALAI/issues) for current work and discussion.
 
 ## License
 
