@@ -99,6 +99,9 @@ async def provisioned_key(db_session: AsyncSession):
     key_id = uuid.uuid4()
 
     tenant = Tenant(tenant_id=tenant_id, name="integration-test-tenant", status="active")
+    db_session.add(tenant)
+    await db_session.flush()
+
     api_key = ApiKey(
         key_id=key_id,
         tenant_id=tenant_id,
@@ -107,7 +110,6 @@ async def provisioned_key(db_session: AsyncSession):
         requests_per_minute=1000,
         requests_per_day=100000,
     )
-    db_session.add(tenant)
     db_session.add(api_key)
     await db_session.commit()
 
