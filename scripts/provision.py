@@ -141,6 +141,25 @@ async def cmd_issue_key(tenant_id_str: str, label: str | None, rpm: int, rpd: in
     print(f"\n   {raw_key}\n")
 
 
+async def cmd_revoke_key(key_id_str: str) -> None:
+    try:
+        key_id = uuid.UUID(key_id_str)
+    except ValueError:
+        print(f"Error: Invalid UUID '{key_id_str}'", file=sys.stderr)
+        sys.exit(1)
+
+    from coalai.auth.service import revoke_api_key
+
+    async with get_session() as session:
+        success = await revoke_api_key(key_id, session)
+
+    if success:
+        print(f"✅  API key {key_id} revoked and cache evicted.")
+    else:
+        print(f"❌  API key {key_id} not found.", file=sys.stderr)
+        sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="COALAI provisioning CLI — create tenants and issue API keys."
@@ -164,6 +183,10 @@ def main() -> None:
     issue_p.add_argument("--rpm", type=int, default=60)
     issue_p.add_argument("--rpd", type=int, default=10000)
 
+    # coalai-provision revoke-key
+    revoke_p = sub.add_parser("revoke-key", help="Revoke an API key and evict from cache")
+    revoke_p.add_argument("--key-id", required=True, help="API Key UUID")
+
     args = parser.parse_args()
 
     # Load .env if present
@@ -184,6 +207,8 @@ def main() -> None:
         asyncio.run(cmd_list())
     elif args.command == "issue-key":
         asyncio.run(cmd_issue_key(args.tenant_id, args.label, args.rpm, args.rpd))
+    elif args.command == "revoke-key":
+        asyncio.run(cmd_revoke_key(args.key_id))
 
     asyncio.run(close_db())
 

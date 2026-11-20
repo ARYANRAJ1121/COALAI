@@ -201,11 +201,14 @@ async def chat_completions(
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
 
-        # Stage 3: Rate limiting (fail-open if Redis unavailable)
+        # Stage 3: Rate limiting & daily quotas (fail-open if Redis unavailable)
         await pipeline.run_rate_limit(ctx)
 
-        # Stage 4: Resolve model & targets
-        model = pipeline.resolve_model(ctx)
+        # Stage 4: Check idempotency
+        await pipeline.check_idempotency(ctx)
+
+        # Stage 5: Resolve model policy & targets
+        model = await pipeline.resolve_and_validate_model(ctx, session=session)
         registry = _get_provider_registry(request)
         fallback_router = _get_fallback_router(request)
 
@@ -310,6 +313,9 @@ async def _handle_buffered(
     # Stage 6: Account — must succeed before responding
     await pipeline.run_accounting_confirmed(ctx, session)
     await session.commit()
+
+    # Finalize idempotency
+    await pipeline.finalize_idempotency(ctx)
 
     ctx.http_status = 200
 
@@ -466,6 +472,7 @@ async def _handle_streaming(
                         session=confirm_session,
                         request_id=str(ctx.request_id),
                     )
+                await pipeline.finalize_idempotency(ctx)
             except Exception as exc:
                 record_accounting_failure(phase="confirm")
                 log.error(

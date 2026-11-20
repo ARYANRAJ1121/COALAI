@@ -148,15 +148,40 @@ async def _load_from_db(
     )
 
 
+async def revoke_api_key(
+    key_id: uuid.UUID,
+    session: AsyncSession,
+) -> bool:
+    """
+    Revoke an API key in the database and immediately purge it from the Redis cache.
+
+    Returns True if the key was found and revoked, False otherwise.
+    """
+    from coalai.cache.redis_client import redis_delete
+
+    stmt = select(ApiKey).where(ApiKey.key_id == key_id)
+    result = await session.execute(stmt)
+    api_key = result.scalar_one_or_none()
+
+    if api_key is None:
+        return False
+
+    api_key.revoked = True
+    api_key.revoked_at = datetime.now(tz=timezone.utc)
+    await session.commit()
+
+    # Invalidate cache so auth fails immediately
+    await redis_delete(_cache_key(api_key.key_hash), use_case="auth_cache_revoke")
+    log.info("api_key_revoked_and_cache_evicted", key_id=str(key_id))
+    return True
+
+
 async def verify_api_key(
     raw_key: str,
     session: AsyncSession,
 ) -> TenantContext:
     """
     Verify an API key and return the caller's TenantContext.
-
-    This is the ONLY public entry point for authentication.
-    All other auth-related code is private to this module.
 
     Raises COALAIError on any auth failure.
     Never logs the raw key. Logs only the key_hash prefix for traceability.

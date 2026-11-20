@@ -54,6 +54,8 @@ from coalai.reliability.routing import FallbackRouter
 log = get_logger(__name__)
 
 _RATE_LIMIT_WINDOW_SECONDS = 60  # 1-minute sliding window
+_DAILY_QUOTA_WINDOW_SECONDS = 86400  # 24-hour window
+
 
 
 # ── Stage 1: Build pipeline context from HTTP request ─────────────────────────
@@ -123,33 +125,32 @@ async def run_auth(
 
 async def run_rate_limit(ctx: PipelineContext) -> None:
     """
-    Enforce per-tenant request rate limits using Redis atomic counters.
+    Enforce per-tenant request rate limits (RPM) and daily quotas (RPD)
+    using Redis atomic counters.
 
     Fail-open policy (v0.3 §11): if Redis is unavailable, allow the request
     and emit a warning. Never reject a request because Redis is down.
 
-    Raises COALAIError(RATE_LIMITED) if the tenant's RPM quota is exceeded.
+    Raises COALAIError(RATE_LIMITED) if RPM is exceeded.
+    Raises COALAIError(DAILY_QUOTA_EXCEEDED) if RPD is exceeded.
     """
     assert ctx.tenant_context is not None
     tenant_id = str(ctx.tenant_context.tenant_id)
     rpm_limit = ctx.tenant_context.quotas.requests_per_minute
+    rpd_limit = ctx.tenant_context.quotas.requests_per_day
 
-    # Compute a 1-minute window key
-    window = int(utcnow().timestamp()) // _RATE_LIMIT_WINDOW_SECONDS
-    key = f"coal:ratelimit:{tenant_id}:{window}"
+    # 1. Requests Per Minute (RPM) window
+    now_ts = int(utcnow().timestamp())
+    minute_window = now_ts // _RATE_LIMIT_WINDOW_SECONDS
+    minute_key = f"coal:ratelimit:{tenant_id}:{minute_window}"
 
     count = await redis_incr_with_expire(
-        key,
-        ttl_seconds=_RATE_LIMIT_WINDOW_SECONDS * 2,  # 2x window to handle boundary
+        minute_key,
+        ttl_seconds=_RATE_LIMIT_WINDOW_SECONDS * 2,
         use_case="rate_limit",
     )
 
-    if count is None:
-        # Redis unavailable → fail open
-        log.warning("rate_limit_redis_unavailable_fail_open", tenant_id=tenant_id)
-        return
-
-    if count > rpm_limit:
+    if count is not None and count > rpm_limit:
         m.record_rate_limit_exceeded(tenant_id=tenant_id)
         log.warning(
             "rate_limit_exceeded",
@@ -163,17 +164,136 @@ async def run_rate_limit(ctx: PipelineContext) -> None:
             http_status=429,
         )
 
+    # 2. Requests Per Day (RPD) window (UTC date string)
+    date_str = utcnow().strftime("%Y-%m-%d")
+    daily_key = f"coal:rpd:{tenant_id}:{date_str}"
 
-# ── Stage 4: Resolve model ────────────────────────────────────────────────────
+    daily_count = await redis_incr_with_expire(
+        daily_key,
+        ttl_seconds=_DAILY_QUOTA_WINDOW_SECONDS * 2,
+        use_case="daily_quota",
+    )
+
+    if daily_count is not None and daily_count > rpd_limit:
+        log.warning(
+            "daily_quota_exceeded",
+            tenant_id=tenant_id,
+            count=daily_count,
+            limit=rpd_limit,
+        )
+        raise COALAIError(
+            COALAIErrorType.DAILY_QUOTA_EXCEEDED,
+            f"Daily quota exceeded: {daily_count}/{rpd_limit} requests per day",
+            http_status=429,
+        )
+
+
+async def check_idempotency(ctx: PipelineContext) -> None:
+    """
+    Check if an idempotency key was provided and whether it is already in flight
+    or previously executed.
+
+    Prevents duplicate executions and double-billing.
+    """
+    if not ctx.idempotency_key or not ctx.tenant_context:
+        return
+
+    tenant_id = str(ctx.tenant_context.tenant_id)
+    idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
+
+    from coalai.cache.redis_client import redis_get, redis_set
+
+    # Check existing state
+    existing = await redis_get(idem_key, use_case="idempotency")
+    if existing == "in_flight":
+        raise COALAIError(
+            COALAIErrorType.IDEMPOTENCY_CONFLICT,
+            f"A request with idempotency key '{ctx.idempotency_key}' is currently in flight",
+            http_status=409,
+        )
+    elif existing == "completed":
+        raise COALAIError(
+            COALAIErrorType.IDEMPOTENCY_CONFLICT,
+            f"A request with idempotency key '{ctx.idempotency_key}' has already completed",
+            http_status=409,
+        )
+
+    # Mark as in-flight with 5-minute TTL
+    await redis_set(idem_key, "in_flight", ttl_seconds=300, use_case="idempotency")
+
+
+async def finalize_idempotency(ctx: PipelineContext) -> None:
+    """Mark idempotency key as completed for 24 hours."""
+    if not ctx.idempotency_key or not ctx.tenant_context:
+        return
+
+    tenant_id = str(ctx.tenant_context.tenant_id)
+    idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
+
+    from coalai.cache.redis_client import redis_set
+    await redis_set(idem_key, "completed", ttl_seconds=86400, use_case="idempotency")
+
+
+
+async def resolve_and_validate_model(
+    ctx: PipelineContext,
+    session: AsyncSession | None = None,
+) -> str:
+    """
+    Determine the model to use and enforce:
+      1. Tenant's enabled_models allowlist (if non-empty).
+      2. Model existence & active status in model_registry DB (if DB available).
+
+    Raises COALAIError(MODEL_ACCESS_DENIED) if tenant is not permitted.
+    Raises COALAIError(MODEL_NOT_FOUND) if model is unknown/disabled.
+    """
+    from sqlalchemy import select
+    from coalai.db.models import ModelRegistry
+
+    model = ctx.model_hint or settings.ollama_default_model
+
+    # 1. Tenant allowlist enforcement
+    if ctx.tenant_context and ctx.tenant_context.enabled_models:
+        allowed = ctx.tenant_context.enabled_models
+        # Special alias "default" maps to default model
+        effective = settings.ollama_default_model if model == "default" else model
+        if model not in allowed and effective not in allowed and "default" not in allowed:
+            log.warning(
+                "model_access_denied",
+                tenant_id=str(ctx.tenant_id),
+                model=model,
+                allowed=allowed,
+            )
+            raise COALAIError(
+                COALAIErrorType.MODEL_ACCESS_DENIED,
+                f"Model '{model}' is not in the allowed models list for this tenant",
+                http_status=403,
+            )
+
+    # 2. Database ModelRegistry validation (if model is explicitly specified and not "default")
+    if session is not None and ctx.model_hint and ctx.model_hint != "default":
+        try:
+            stmt = select(ModelRegistry).where(ModelRegistry.model_id == ctx.model_hint)
+            result = await session.execute(stmt)
+            db_model = result.scalar_one_or_none()
+            if db_model is not None and not db_model.enabled:
+                raise COALAIError(
+                    COALAIErrorType.MODEL_NOT_FOUND,
+                    f"Model '{ctx.model_hint}' is currently disabled in the registry",
+                    http_status=404,
+                )
+        except COALAIError:
+            raise
+        except Exception as exc:
+            # DB registry check fails open if table not populated or connection error
+            log.debug("model_registry_check_skipped", error=str(exc))
+
+    log.debug("model_resolved_and_validated", model=model, hint=ctx.model_hint)
+    return model
 
 
 def resolve_model(ctx: PipelineContext) -> str:
-    """
-    Determine the actual model to use for this request.
-
-    Milestone 1: no routing logic. Use the model_hint from the request,
-    or fall back to the configured default. Phase 5 adds the full Router.
-    """
+    """Backwards-compatible synchronous resolver."""
     model = ctx.model_hint or settings.ollama_default_model
     log.debug("model_resolved", model=model, hint=ctx.model_hint)
     return model

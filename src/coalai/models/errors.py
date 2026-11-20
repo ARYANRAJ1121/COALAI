@@ -27,8 +27,12 @@ class COALAIErrorType(StrEnum):
     # ── Gateway / client errors ───────────────────────────────────────────────
     AUTHENTICATION_FAILED = "authentication_failed"
     AUTHORIZATION_FAILED = "authorization_failed"
+    MODEL_NOT_FOUND = "model_not_found"
+    MODEL_ACCESS_DENIED = "model_access_denied"
     VALIDATION_ERROR = "validation_error"
     RATE_LIMITED = "rate_limited"
+    DAILY_QUOTA_EXCEEDED = "daily_quota_exceeded"
+    IDEMPOTENCY_CONFLICT = "idempotency_conflict"
     INVALID_REQUEST = "invalid_request"
 
     # ── Infrastructure errors ─────────────────────────────────────────────────
@@ -51,8 +55,12 @@ _DEFAULT_HTTP_STATUS: dict[COALAIErrorType, int] = {
     COALAIErrorType.CIRCUIT_BREAKER_OPEN: 503,
     COALAIErrorType.AUTHENTICATION_FAILED: 401,
     COALAIErrorType.AUTHORIZATION_FAILED: 403,
+    COALAIErrorType.MODEL_NOT_FOUND: 404,
+    COALAIErrorType.MODEL_ACCESS_DENIED: 403,
     COALAIErrorType.VALIDATION_ERROR: 422,
     COALAIErrorType.RATE_LIMITED: 429,
+    COALAIErrorType.DAILY_QUOTA_EXCEEDED: 429,
+    COALAIErrorType.IDEMPOTENCY_CONFLICT: 409,
     COALAIErrorType.INVALID_REQUEST: 400,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: 503,
     COALAIErrorType.SERVICE_UNAVAILABLE: 503,
@@ -70,8 +78,12 @@ _RETRYABLE: dict[COALAIErrorType, bool] = {
     COALAIErrorType.ALL_PROVIDERS_FAILED: False,
     COALAIErrorType.AUTHENTICATION_FAILED: False,
     COALAIErrorType.AUTHORIZATION_FAILED: False,
+    COALAIErrorType.MODEL_NOT_FOUND: False,
+    COALAIErrorType.MODEL_ACCESS_DENIED: False,
     COALAIErrorType.VALIDATION_ERROR: False,
     COALAIErrorType.RATE_LIMITED: False,
+    COALAIErrorType.DAILY_QUOTA_EXCEEDED: False,
+    COALAIErrorType.IDEMPOTENCY_CONFLICT: False,
     COALAIErrorType.INVALID_REQUEST: False,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: False,
     COALAIErrorType.SERVICE_UNAVAILABLE: False,
