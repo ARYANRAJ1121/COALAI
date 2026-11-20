@@ -201,13 +201,18 @@ async def chat_completions(
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
 
-        # Stage 3: Rate limiting & daily quotas (fail-open if Redis unavailable)
+        # Stage 3: Check tenant budget limit
+        from coalai.accounting.service import check_budget_limit
+        if ctx.tenant_context:
+            await check_budget_limit(ctx.tenant_context.tenant_id, session)
+
+        # Stage 4: Rate limiting & daily quotas (fail-open if Redis unavailable)
         await pipeline.run_rate_limit(ctx)
 
-        # Stage 4: Check idempotency
+        # Stage 5: Check idempotency
         await pipeline.check_idempotency(ctx)
 
-        # Stage 5: Resolve model policy & targets
+        # Stage 6: Resolve model policy & targets
         model = await pipeline.resolve_and_validate_model(ctx, session=session)
         registry = _get_provider_registry(request)
         fallback_router = _get_fallback_router(request)
@@ -468,7 +473,9 @@ async def _handle_streaming(
                         event_id,
                         actual_input_tokens=actual_input_tokens or estimated_input_tokens,
                         actual_output_tokens=actual_output_tokens,
-                        estimated_cost_usd=0.0,
+                        status=outcome,
+                        provider=ctx.selected_provider or "ollama",
+                        model=selected_model,
                         session=confirm_session,
                         request_id=str(ctx.request_id),
                     )

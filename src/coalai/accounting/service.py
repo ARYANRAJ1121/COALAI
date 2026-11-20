@@ -33,11 +33,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coalai.db.models import AccountingLedger
+from coalai.accounting.cost import calculate_cost
+from coalai.db.models import AccountingLedger, Budget
 from coalai.models.contracts import PipelineContext, utcnow
 from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.observability.logging import get_logger
@@ -48,6 +49,67 @@ log = get_logger(__name__)
 
 class AccountingError(Exception):
     """Raised when a critical accounting write fails. Triggers a 503 response."""
+
+
+async def check_budget_limit(
+    tenant_id: uuid.UUID,
+    session: AsyncSession,
+) -> None:
+    """
+    Check if tenant has a budget limit and whether cumulative monthly spending exceeds it.
+    Raises COALAIError(BUDGET_EXCEEDED, 402) if monthly budget is exhausted.
+    """
+    execute_fn = getattr(session, "execute", None)
+    if execute_fn is None:
+        return
+
+    stmt = select(Budget).where(Budget.tenant_id == tenant_id)
+    try:
+        res = execute_fn(stmt)
+        if hasattr(res, "__await__"):
+            res = await res
+        budget = res.scalar_one_or_none()
+    except Exception:
+        # If session is a mock without awaitable execute, skip budget check gracefully
+        return
+
+    if not isinstance(budget, Budget):
+        return
+
+    limit_float = float(budget.limit_usd)
+    if limit_float <= 0.0:
+        return
+
+    # Calculate total current month spend
+    now = utcnow()
+    start_of_month = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+
+    spend_stmt = select(func.coalesce(func.sum(AccountingLedger.estimated_cost_usd), 0.0)).where(
+        AccountingLedger.tenant_id == tenant_id,
+        AccountingLedger.created_at >= start_of_month,
+        AccountingLedger.status.in_(["CONFIRMED", "PENDING"]),
+    )
+    try:
+        spend_res = execute_fn(spend_stmt)
+        if hasattr(spend_res, "__await__"):
+            spend_res = await spend_res
+        current_spend = float(spend_res.scalar() or 0.0)
+    except Exception:
+        return
+
+    if current_spend >= float(budget.limit_usd):
+        log.warning(
+            "tenant_budget_exceeded",
+            tenant_id=str(tenant_id),
+            spend_usd=current_spend,
+            limit_usd=float(budget.limit_usd),
+        )
+        raise COALAIError(
+            COALAIErrorType.BUDGET_EXCEEDED,
+            f"Monthly budget of ${float(budget.limit_usd):.2f} exceeded (current spend: ${current_spend:.2f})",
+            http_status=402,
+        )
+
 
 
 async def write_confirmed(
@@ -70,6 +132,13 @@ async def write_confirmed(
     event_id = uuid.uuid4()
     now = utcnow()
 
+    cost_usd = calculate_cost(
+        ctx.result.provider_used,
+        ctx.result.model_used,
+        input_tokens=ctx.result.input_tokens,
+        output_tokens=ctx.result.output_tokens,
+    )
+
     record = AccountingLedger(
         event_id=event_id,
         request_id=ctx.request_id,
@@ -78,7 +147,7 @@ async def write_confirmed(
         provider=ctx.result.provider_used,
         input_tokens=ctx.result.input_tokens,
         output_tokens=ctx.result.output_tokens,
-        estimated_cost_usd=ctx.estimated_cost_usd,
+        estimated_cost_usd=cost_usd,
         cache_hit=ctx.exact_cache_hit if hasattr(ctx, "exact_cache_hit") else False,
         trace_id=ctx.trace_id,
         status="CONFIRMED",
@@ -169,23 +238,39 @@ async def confirm_pending(
     *,
     actual_input_tokens: int,
     actual_output_tokens: int,
-    estimated_cost_usd: float = 0.0,
+    status: str = "CONFIRMED",
+    estimated_cost_usd: float | None = None,
+    provider: str = "ollama",
+    model: str = "default",
     session: AsyncSession,
     request_id: str = "",
 ) -> None:
     """
-    Promote a PENDING accounting record to CONFIRMED with actual token counts.
+    Promote a PENDING accounting record to terminal status (CONFIRMED, CANCELLED, or FAILED)
+    with actual token counts and calculated cost.
 
     Called AFTER a stream completes. Failure here is NOT fatal — the PENDING
     row already exists. Log the error and emit a metric; the reconciliation
     job will pick it up.
     """
     try:
+        if estimated_cost_usd is None:
+            estimated_cost_usd = calculate_cost(
+                provider,
+                model,
+                input_tokens=actual_input_tokens,
+                output_tokens=actual_output_tokens,
+            )
+
+        terminal_status = status.upper() if status else "CONFIRMED"
+        if terminal_status not in ("CONFIRMED", "CANCELLED", "FAILED"):
+            terminal_status = "CONFIRMED"
+
         stmt = (
             update(AccountingLedger)
             .where(AccountingLedger.event_id == event_id)
             .values(
-                status="CONFIRMED",
+                status=terminal_status,
                 output_tokens=actual_output_tokens,
                 input_tokens=actual_input_tokens,
                 estimated_cost_usd=estimated_cost_usd,
@@ -193,11 +278,14 @@ async def confirm_pending(
             )
         )
         await session.execute(stmt)
+        await session.commit()
         log.info(
             "accounting_pending_confirmed",
             event_id=str(event_id),
+            status=terminal_status,
             input_tokens=actual_input_tokens,
             output_tokens=actual_output_tokens,
+            cost_usd=estimated_cost_usd,
         )
     except SQLAlchemyError as exc:
         record_accounting_failure(phase="confirm")

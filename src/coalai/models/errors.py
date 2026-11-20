@@ -32,6 +32,7 @@ class COALAIErrorType(StrEnum):
     VALIDATION_ERROR = "validation_error"
     RATE_LIMITED = "rate_limited"
     DAILY_QUOTA_EXCEEDED = "daily_quota_exceeded"
+    BUDGET_EXCEEDED = "budget_exceeded"
     IDEMPOTENCY_CONFLICT = "idempotency_conflict"
     INVALID_REQUEST = "invalid_request"
 
@@ -60,6 +61,7 @@ _DEFAULT_HTTP_STATUS: dict[COALAIErrorType, int] = {
     COALAIErrorType.VALIDATION_ERROR: 422,
     COALAIErrorType.RATE_LIMITED: 429,
     COALAIErrorType.DAILY_QUOTA_EXCEEDED: 429,
+    COALAIErrorType.BUDGET_EXCEEDED: 402,
     COALAIErrorType.IDEMPOTENCY_CONFLICT: 409,
     COALAIErrorType.INVALID_REQUEST: 400,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: 503,
@@ -83,6 +85,7 @@ _RETRYABLE: dict[COALAIErrorType, bool] = {
     COALAIErrorType.VALIDATION_ERROR: False,
     COALAIErrorType.RATE_LIMITED: False,
     COALAIErrorType.DAILY_QUOTA_EXCEEDED: False,
+    COALAIErrorType.BUDGET_EXCEEDED: False,
     COALAIErrorType.IDEMPOTENCY_CONFLICT: False,
     COALAIErrorType.INVALID_REQUEST: False,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: False,
