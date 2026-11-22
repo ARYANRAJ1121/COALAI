@@ -125,9 +125,22 @@ class OllamaProvider:
         await self._client.aclose()
 
     def _build_payload(self, request: NormalizedRequest) -> dict[str, Any]:
+        messages = []
+        for m in request.messages:
+            msg: dict[str, Any] = {"role": m.role}
+            if m.content is not None:
+                msg["content"] = m.content
+            if m.tool_calls:
+                msg["tool_calls"] = m.tool_calls
+            if m.tool_call_id:
+                msg["tool_call_id"] = m.tool_call_id
+            if m.name:
+                msg["name"] = m.name
+            messages.append(msg)
+
         payload: dict[str, Any] = {
             "model": request.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": messages,
             "stream": request.stream,
         }
         if request.max_tokens is not None:
@@ -138,6 +151,10 @@ class OllamaProvider:
             payload["stop"] = request.stop
         if request.seed is not None:
             payload["seed"] = request.seed
+        if request.tools:
+            payload["tools"] = request.tools
+        if request.tool_choice is not None:
+            payload["tool_choice"] = request.tool_choice
         return payload
 
     async def complete(
@@ -186,7 +203,8 @@ class OllamaProvider:
         try:
             data = response.json()
             choice = data["choices"][0]
-            content = choice["message"]["content"]
+            content = choice["message"].get("content")
+            tool_calls = choice["message"].get("tool_calls")
             finish_reason = _map_finish_reason(choice.get("finish_reason"))
             usage = data.get("usage", {})
             input_tokens = usage.get("prompt_tokens", 0)
@@ -219,6 +237,7 @@ class OllamaProvider:
             execution_completed_at=completed_at,
             first_token_at=None,
             raw_provider_response=data,
+            tool_calls=tool_calls,
         )
 
     async def stream(
@@ -258,11 +277,12 @@ class OllamaProvider:
                         choice = chunk_data.get("choices", [{}])[0]
                         delta = choice.get("delta", {})
                         chunk_content = delta.get("content") or ""
+                        chunk_tool_calls = delta.get("tool_calls")
                         raw_finish = choice.get("finish_reason")
                         finish = _map_finish_reason(raw_finish) if raw_finish else None
 
                         # Capture first token time
-                        if chunk_content and first_token_at is None:
+                        if (chunk_content or chunk_tool_calls) and first_token_at is None:
                             first_token_at = utcnow()
 
                         accumulated_content += chunk_content
@@ -278,6 +298,7 @@ class OllamaProvider:
                             finish_reason=finish,
                             input_tokens=input_tokens if finish else None,
                             output_tokens=output_tokens if finish else None,
+                            tool_calls=chunk_tool_calls,
                         )
 
         except asyncio.TimeoutError:

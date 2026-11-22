@@ -164,6 +164,8 @@ class FallbackRouter:
                         temperature=ctx.temperature,
                         stop=ctx.stop,
                         seed=ctx.seed,
+                        tools=ctx.tools,
+                        tool_choice=ctx.tool_choice,
                     )
 
                     log.debug("attempting_target_execution", target=key, request_id=str(ctx.request_id))
@@ -177,6 +179,7 @@ class FallbackRouter:
                         request_id=str(ctx.request_id),
                     )
 
+                    ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
                     return result, target
 
             except COALAIError as exc:
@@ -245,6 +248,8 @@ class FallbackRouter:
                 temperature=ctx.temperature,
                 stop=ctx.stop,
                 seed=ctx.seed,
+                tools=ctx.tools,
+                tool_choice=ctx.tool_choice,
             )
 
             try:
@@ -253,7 +258,8 @@ class FallbackRouter:
                     first_chunk = await chunk_iter.__anext__()
                     ctx.selected_provider = target.provider_id
                     ctx.selected_model = target.model
-                    if first_chunk.content and ctx.first_token_at is None:
+                    ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
+                    if (first_chunk.content or first_chunk.tool_calls) and ctx.first_token_at is None:
                         ctx.first_token_at = utcnow()
                     return _TrackedStream(first_chunk, chunk_iter, self.circuit_breaker, key, ticket)
 
@@ -261,6 +267,7 @@ class FallbackRouter:
                     self.circuit_breaker.record_success(key, ticket)
                     ctx.selected_provider = target.provider_id
                     ctx.selected_model = target.model
+                    ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
                     return _TrackedStream(
                         None,
                         _empty_stream(),

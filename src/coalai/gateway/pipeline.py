@@ -77,7 +77,16 @@ def build_context(req: ChatCompletionRequest) -> PipelineContext:
     )
     log.info("request_received", path="/v1/chat/completions", stream=req.stream)
 
-    messages = [Message(role=m.role, content=m.content) for m in req.messages]
+    messages = [
+        Message(
+            role=m.role,
+            content=m.content,
+            name=m.name,
+            tool_calls=m.tool_calls,
+            tool_call_id=m.tool_call_id,
+        )
+        for m in req.messages
+    ]
 
     return PipelineContext(
         request_id=request_id,
@@ -91,6 +100,8 @@ def build_context(req: ChatCompletionRequest) -> PipelineContext:
         stop=req.stop,
         seed=req.seed,
         idempotency_key=req.idempotency_key,
+        tools=req.tools,
+        tool_choice=req.tool_choice,
     )
 
 
@@ -348,6 +359,8 @@ async def execute_completion(
         temperature=ctx.temperature,
         stop=ctx.stop,
         seed=ctx.seed,
+        tools=ctx.tools,
+        tool_choice=ctx.tool_choice,
     )
 
     attempt_number = 0
@@ -369,6 +382,8 @@ async def execute_completion(
 
     ctx.result = result
     ctx.all_attempts.append(result)
+    if ctx.routing_reason is None:
+        ctx.routing_reason = "direct_provider_execution"
 
     log.info(
         "execution_completed",
@@ -406,6 +421,8 @@ async def execute_stream(
     assert model is not None
     ctx.selected_provider = provider.provider_id
     ctx.selected_model = model
+    if ctx.routing_reason is None:
+        ctx.routing_reason = "direct_provider_execution"
     normalized_req = NormalizedRequest(
         messages=ctx.messages,
         model=model,
@@ -415,6 +432,8 @@ async def execute_stream(
         temperature=ctx.temperature,
         stop=ctx.stop,
         seed=ctx.seed,
+        tools=ctx.tools,
+        tool_choice=ctx.tool_choice,
     )
 
     return await provider.stream(

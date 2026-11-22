@@ -31,6 +31,7 @@ class FinishReason(StrEnum):
     STOP = "stop"
     LENGTH = "length"
     TOOL_CALL = "tool_call"
+    TOOL_CALLS = "tool_calls"
     ERROR = "error"
     CANCELLED = "cancelled"
 
@@ -43,7 +44,10 @@ class Message:
     """A single turn in a conversation."""
 
     role: Literal["system", "user", "assistant", "tool"]
-    content: str
+    content: str | None = None
+    name: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
 
 
 # ── Tenant context (populated by Auth module after key verification) ───────────
@@ -99,6 +103,8 @@ class NormalizedRequest:
     temperature: float | None = None
     stop: list[str] | None = None
     seed: int | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,7 @@ class NormalizedChunk:
     # Populated only in the final chunk (provider-dependent).
     input_tokens: int | None = None
     output_tokens: int | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 # ── Execution result (output of the Reliability Engine) ───────────────────────
@@ -157,6 +164,7 @@ class ExecutionResult:
 
     # Raw provider response, kept for debugging. Never forwarded to clients.
     raw_provider_response: dict[str, Any] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
     @property
     def total_tokens(self) -> int:
@@ -204,6 +212,9 @@ class PipelineContext:
     stop: list[str] | None = None
     seed: int | None = None
     idempotency_key: str | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any | None = None
+    routing_reason: str | None = None
 
     # ── Set by Auth module (post-verification only) ───────────────────────────
     tenant_context: TenantContext | None = None

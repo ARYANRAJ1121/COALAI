@@ -29,7 +29,18 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
-    content: str = Field(..., min_length=1)
+    content: str | None = None
+    name: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_content_or_tool_calls(self) -> ChatMessage:
+        if self.role == "user" and not self.content:
+            raise ValueError("User messages must have non-empty content")
+        if not self.content and not self.tool_calls and not self.tool_call_id:
+            raise ValueError("Message must contain content, tool_calls, or tool_call_id")
+        return self
 
 
 class ChatCompletionRequest(BaseModel):
@@ -49,6 +60,8 @@ class ChatCompletionRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     stop: list[str] | str | None = None
     seed: int | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
     # COALAI extension: client-provided idempotency key for safe retries
     idempotency_key: str | None = Field(default=None, alias="coalai_idempotency_key")
 
@@ -102,11 +115,13 @@ class COALAIResponseExtension(BaseModel):
     provider_latency_ms: float
     total_latency_ms: float
     ttft_ms: float | None  # Time-to-first-token; None for non-streaming
+    routing_reason: str | None = None
 
 
 class ChatCompletionResponseMessage(BaseModel):
     role: Literal["assistant"] = "assistant"
-    content: str
+    content: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class ChatCompletionChoice(BaseModel):
@@ -132,6 +147,7 @@ class ChatCompletionResponse(BaseModel):
 class StreamingDelta(BaseModel):
     role: Literal["assistant"] | None = None
     content: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class StreamingChoice(BaseModel):
@@ -147,6 +163,24 @@ class ChatCompletionChunk(BaseModel):
     object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
     model: str
     choices: list[StreamingChoice]
+
+
+# ── Model listing types ───────────────────────────────────────────────────────
+
+
+class ModelObject(BaseModel):
+    id: str
+    object: Literal["model"] = "model"
+    created: int = 1710000000
+    owned_by: str = "coalai"
+    context_window: int | None = None
+    supports_tools: bool = False
+    supports_streaming: bool = True
+
+
+class ModelListResponse(BaseModel):
+    object: Literal["list"] = "list"
+    data: list[ModelObject]
 
 
 # ── Health response types ──────────────────────────────────────────────────────

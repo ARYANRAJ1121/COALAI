@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coalai.accounting.service import confirm_pending
+from coalai.auth.service import verify_api_key
 from coalai.config import settings
 from coalai.db.session import get_db_session, get_session
 from coalai.gateway import pipeline
@@ -34,6 +35,8 @@ from coalai.gateway.schemas import (
     ErrorDetail,
     ErrorResponse,
     HealthResponse,
+    ModelListResponse,
+    ModelObject,
     ReadinessResponse,
     StreamingChoice,
     StreamingDelta,
@@ -171,6 +174,73 @@ async def ready(session: AsyncSession = Depends(get_db_session)) -> JSONResponse
             redis=redis_ok,
         ).model_dump(),
     )
+
+
+# ── Models ────────────────────────────────────────────────────────────────────
+
+
+@router.get("/v1/models", tags=["models"], response_model=ModelListResponse)
+async def list_models(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> ModelListResponse:
+    """
+    OpenAI-compatible models listing.
+    Filters available models based on tenant's enabled_models allowlist.
+    """
+    raw_key = _extract_bearer_token(request)
+    from coalai.db.models import ModelRegistry
+    from sqlalchemy import select
+
+    tenant_ctx = await verify_api_key(raw_key, session)
+
+    models_data: list[ModelObject] = []
+    try:
+        stmt = select(ModelRegistry).where(ModelRegistry.enabled == True)
+        if tenant_ctx.enabled_models:
+            stmt = stmt.where(ModelRegistry.model_id.in_(tenant_ctx.enabled_models))
+        result = await session.execute(stmt)
+        db_models = result.scalars().all()
+
+        for m in db_models:
+            models_data.append(
+                ModelObject(
+                    id=m.model_id,
+                    object="model",
+                    created=int(m.created_at.timestamp()) if m.created_at else 1710000000,
+                    owned_by=m.provider,
+                    context_window=m.context_window,
+                    supports_tools=m.supports_tools,
+                    supports_streaming=m.supports_streaming,
+                )
+            )
+    except Exception as exc:
+        log.warning("list_models_db_fallback", error=str(exc))
+
+    # Fallback to configured defaults if database table is not populated
+    if not models_data:
+        allowed = tenant_ctx.enabled_models
+        default_models = [
+            ("llama3.2:3b", "ollama", 128000, False),
+            ("llama3.2:1b", "ollama", 128000, False),
+            ("llama-3.1-8b-instant", "groq", 128000, True),
+            ("meta-llama/llama-3.2-3b-instruct:free", "openrouter", 128000, True),
+        ]
+        for mid, prov, ctx_win, tools in default_models:
+            if not allowed or mid in allowed:
+                models_data.append(
+                    ModelObject(
+                        id=mid,
+                        object="model",
+                        created=1710000000,
+                        owned_by=prov,
+                        context_window=ctx_win,
+                        supports_tools=tools,
+                        supports_streaming=True,
+                    )
+                )
+
+    return ModelListResponse(object="list", data=models_data)
 
 
 # ── Chat completions ───────────────────────────────────────────────────────────
@@ -337,7 +407,10 @@ async def _handle_buffered(
         model=ctx.result.model_used,
         choices=[
             ChatCompletionChoice(
-                message=ChatCompletionResponseMessage(content=ctx.result.content or ""),
+                message=ChatCompletionResponseMessage(
+                    content=ctx.result.content,
+                    tool_calls=ctx.result.tool_calls,
+                ),
                 finish_reason=ctx.result.finish_reason.value,
             )
         ],
@@ -360,6 +433,7 @@ async def _handle_buffered(
             provider_latency_ms=round(ctx.provider_latency_ms, 1),
             total_latency_ms=round(ctx.total_latency_ms, 1),
             ttft_ms=ctx.result.ttft_ms,
+            routing_reason=ctx.routing_reason or ("fallback_target" if fallback_triggered else "primary_target"),
         ),
     )
     return JSONResponse(content=response.model_dump(), status_code=200)
@@ -422,7 +496,7 @@ async def _handle_streaming(
 
         try:
             async for chunk in stream_iter:
-                if chunk.content:
+                if chunk.content or chunk.tool_calls:
                     if ctx.first_token_at is None:
                         ctx.first_token_at = utcnow()
                     sse_chunk = ChatCompletionChunk(
@@ -430,7 +504,10 @@ async def _handle_streaming(
                         model=selected_model,
                         choices=[
                             StreamingChoice(
-                                delta=StreamingDelta(content=chunk.content),
+                                delta=StreamingDelta(
+                                    content=chunk.content if chunk.content else None,
+                                    tool_calls=chunk.tool_calls,
+                                ),
                                 finish_reason=(
                                     chunk.finish_reason.value if chunk.finish_reason else None
                                 ),
