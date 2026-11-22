@@ -92,16 +92,22 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
 
 @pytest_asyncio.fixture
 async def provisioned_key(db_session: AsyncSession):
-    """Insert a test tenant + API key into the test database."""
+    """Insert a test tenant + API key into the test database.
+
+    Two-step commit: tenant first, then api_key, to guarantee the FK
+    target row is visible to the asyncpg driver before the child insert.
+    """
     raw_key = "coal_sk_integrationtestkey12345678901234567890"
     key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
     tenant_id = uuid.uuid4()
     key_id = uuid.uuid4()
 
+    # Step 1 — persist tenant so FK target is committed.
     tenant = Tenant(tenant_id=tenant_id, name="integration-test-tenant", status="active")
     db_session.add(tenant)
-    await db_session.flush()
+    await db_session.commit()
 
+    # Step 2 — now insert api_key; FK constraint is satisfied.
     api_key = ApiKey(
         key_id=key_id,
         tenant_id=tenant_id,
