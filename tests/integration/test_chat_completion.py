@@ -97,7 +97,8 @@ async def provisioned_key(db_session: AsyncSession):
     Two-step commit: tenant first, then api_key, to guarantee the FK
     target row is visible to the asyncpg driver before the child insert.
     """
-    raw_key = "coal_sk_integrationtestkey12345678901234567890"
+    # Unique keys prevent Redis auth-cache entries from leaking across tests.
+    raw_key = f"coal_sk_integrationtestkey{uuid.uuid4().hex}"
     key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
     tenant_id = uuid.uuid4()
     key_id = uuid.uuid4()
