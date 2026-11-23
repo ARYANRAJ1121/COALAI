@@ -32,7 +32,11 @@ from coalai.accounting.service import (
     write_pending,
 )
 from coalai.auth.service import verify_api_key
-from coalai.cache.redis_client import redis_incr_with_expire
+from coalai.cache.redis_client import (
+    redis_check_quotas,
+    redis_complete_idempotency,
+    redis_set_if_absent,
+)
 from coalai.config import settings
 from coalai.gateway.schemas import ChatCompletionRequest
 from coalai.models.contracts import (
@@ -56,6 +60,7 @@ log = get_logger(__name__)
 
 _RATE_LIMIT_WINDOW_SECONDS = 60  # 1-minute sliding window
 _DAILY_QUOTA_WINDOW_SECONDS = 86400  # 24-hour window
+_IDEMPOTENCY_IN_FLIGHT_TTL_SECONDS = 900  # 15 minutes; longer than max stream timeout
 
 
 
@@ -163,11 +168,10 @@ async def run_auth(
 
 async def run_rate_limit(ctx: PipelineContext) -> None:
     """
-    Enforce per-tenant request rate limits (RPM) and daily quotas (RPD)
-    using Redis atomic counters.
+    Atomically enforce per-tenant RPM and RPD quotas in Redis.
 
-    Fail-open policy (v0.3 §11): if Redis is unavailable, allow the request
-    and emit a warning. Never reject a request because Redis is down.
+    Quota enforcement fails closed: if Redis is unavailable, do not execute a
+    provider request without the configured tenant limits.
 
     Raises COALAIError(RATE_LIMITED) if RPM is exceeded.
     Raises COALAIError(DAILY_QUOTA_EXCEEDED) if RPD is exceeded.
@@ -177,51 +181,54 @@ async def run_rate_limit(ctx: PipelineContext) -> None:
     rpm_limit = ctx.tenant_context.quotas.requests_per_minute
     rpd_limit = ctx.tenant_context.quotas.requests_per_day
 
-    # 1. Requests Per Minute (RPM) window
+    # Both counters are checked and incremented in one Redis script, so a
+    # concurrent request cannot slip between a read and an increment.
     now_ts = int(utcnow().timestamp())
     minute_window = now_ts // _RATE_LIMIT_WINDOW_SECONDS
     minute_key = f"coal:ratelimit:{tenant_id}:{minute_window}"
 
-    count = await redis_incr_with_expire(
-        minute_key,
-        ttl_seconds=_RATE_LIMIT_WINDOW_SECONDS * 2,
-        use_case="rate_limit",
+    date_str = utcnow().strftime("%Y-%m-%d")
+    daily_key = f"coal:rpd:{tenant_id}:{date_str}"
+    quota_result = await redis_check_quotas(
+        rpm_key=minute_key,
+        rpd_key=daily_key,
+        rpm_limit=rpm_limit,
+        rpd_limit=rpd_limit,
+        rpm_ttl_seconds=_RATE_LIMIT_WINDOW_SECONDS * 2,
+        rpd_ttl_seconds=_DAILY_QUOTA_WINDOW_SECONDS * 2,
     )
+    if quota_result is None:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Tenant quota enforcement is temporarily unavailable; retry shortly.",
+            http_status=503,
+        )
 
-    if count is not None and count > rpm_limit:
+    allowed, exceeded, rpm_count, rpd_count = quota_result
+    if not allowed and exceeded == "rpm":
         m.record_rate_limit_exceeded(tenant_id=tenant_id)
         log.warning(
             "rate_limit_exceeded",
             tenant_id=tenant_id,
-            count=count,
+            count=rpm_count,
             limit=rpm_limit,
         )
         raise COALAIError(
             COALAIErrorType.RATE_LIMITED,
-            f"Rate limit exceeded: {count}/{rpm_limit} requests per minute",
+            f"Rate limit exceeded: {rpm_count}/{rpm_limit} requests per minute",
             http_status=429,
         )
 
-    # 2. Requests Per Day (RPD) window (UTC date string)
-    date_str = utcnow().strftime("%Y-%m-%d")
-    daily_key = f"coal:rpd:{tenant_id}:{date_str}"
-
-    daily_count = await redis_incr_with_expire(
-        daily_key,
-        ttl_seconds=_DAILY_QUOTA_WINDOW_SECONDS * 2,
-        use_case="daily_quota",
-    )
-
-    if daily_count is not None and daily_count > rpd_limit:
+    if not allowed and exceeded == "rpd":
         log.warning(
             "daily_quota_exceeded",
             tenant_id=tenant_id,
-            count=daily_count,
+            count=rpd_count,
             limit=rpd_limit,
         )
         raise COALAIError(
             COALAIErrorType.DAILY_QUOTA_EXCEEDED,
-            f"Daily quota exceeded: {daily_count}/{rpd_limit} requests per day",
+            f"Daily quota exceeded: {rpd_count}/{rpd_limit} requests per day",
             http_status=429,
         )
 
@@ -239,25 +246,25 @@ async def check_idempotency(ctx: PipelineContext) -> None:
     tenant_id = str(ctx.tenant_context.tenant_id)
     idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
 
-    from coalai.cache.redis_client import redis_get, redis_set
-
-    # Check existing state
-    existing = await redis_get(idem_key, use_case="idempotency")
-    if existing == "in_flight":
+    reservation = f"in_flight:{ctx.request_id}"
+    reserved = await redis_set_if_absent(
+        idem_key,
+        reservation,
+        ttl_seconds=_IDEMPOTENCY_IN_FLIGHT_TTL_SECONDS,
+        use_case="idempotency",
+    )
+    if reserved is None:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Idempotency protection is temporarily unavailable; retry shortly.",
+            http_status=503,
+        )
+    if not reserved:
         raise COALAIError(
             COALAIErrorType.IDEMPOTENCY_CONFLICT,
-            f"A request with idempotency key '{ctx.idempotency_key}' is currently in flight",
+            "A request with this idempotency key is already in flight or has completed.",
             http_status=409,
         )
-    elif existing == "completed":
-        raise COALAIError(
-            COALAIErrorType.IDEMPOTENCY_CONFLICT,
-            f"A request with idempotency key '{ctx.idempotency_key}' has already completed",
-            http_status=409,
-        )
-
-    # Mark as in-flight with 5-minute TTL
-    await redis_set(idem_key, "in_flight", ttl_seconds=300, use_case="idempotency")
 
 
 async def finalize_idempotency(ctx: PipelineContext) -> None:
@@ -268,8 +275,17 @@ async def finalize_idempotency(ctx: PipelineContext) -> None:
     tenant_id = str(ctx.tenant_context.tenant_id)
     idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
 
-    from coalai.cache.redis_client import redis_set
-    await redis_set(idem_key, "completed", ttl_seconds=86400, use_case="idempotency")
+    completed = await redis_complete_idempotency(
+        idem_key,
+        expected_value=f"in_flight:{ctx.request_id}",
+        ttl_seconds=86400,
+    )
+    if completed is not True:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Could not finalize idempotency protection; retry with the same key.",
+            http_status=503,
+        )
 
 
 

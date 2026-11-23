@@ -77,19 +77,40 @@ Stage 6: Two-Phase Accounting & Recovery
 - [Docker](https://www.docker.com/) & Docker Compose
 - Python 3.11+
 
-### 1. Start Infrastructure Services
+### 1. Configure Secure Local Secrets
+
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+# macOS / Linux: cp .env.example .env
+```
+
+Set unique values for `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and
+`GRAFANA_ADMIN_PASSWORD` in `.env`. Use URL-safe random strings so they can be
+embedded in the database and Redis URLs. Generate the Prometheus scrape token
+once with:
+
+```bash
+python scripts/create_metrics_secret.py
+```
+
+The generated `.secrets/metrics_token` is ignored by Git and mounted into the
+gateway and Prometheus containers. Compose services bind to localhost by
+default. Set `CORS_ALLOWED_ORIGINS` only to trusted browser origins if needed.
+
+### 2. Start Infrastructure Services
 
 ```bash
 docker compose up -d postgres redis ollama
 ```
 
-### 2. Pull a Local Model
+### 3. Pull a Local Model
 
 ```bash
 docker exec coalai_ollama ollama pull llama3.2:3b
 ```
 
-### 3. Setup Virtual Environment & Install
+### 4. Setup Virtual Environment & Install
 
 ```bash
 python -m venv .venv
@@ -100,14 +121,6 @@ python -m venv .venv
 # source .venv/bin/activate
 
 python -m pip install -e ".[dev]"
-```
-
-### 4. Configure Environment
-
-```powershell
-# Windows PowerShell
-Copy-Item .env.example .env
-# macOS / Linux: cp .env.example .env
 ```
 
 ### 5. Run Database Migrations & Provision a Tenant

@@ -387,7 +387,6 @@ class TestStreamMetrics:
         )
 
         before_success = requests_total.labels(
-            tenant_id=str(tenant_id),
             model="llama-3.1-8b-instant",
             provider="groq",
             status="success",
@@ -397,7 +396,6 @@ class TestStreamMetrics:
         body_parts = [part async for part in response.body_iterator]
 
         after_success = requests_total.labels(
-            tenant_id=str(tenant_id),
             model="llama-3.1-8b-instant",
             provider="groq",
             status="success",
@@ -464,7 +462,6 @@ class TestStreamMetrics:
         )
 
         before_cancelled = requests_total.labels(
-            tenant_id=str(tenant_id),
             model="llama3.2:3b",
             provider="ollama",
             status="cancelled",
@@ -478,7 +475,6 @@ class TestStreamMetrics:
                 pass
 
         after_cancelled = requests_total.labels(
-            tenant_id=str(tenant_id),
             model="llama3.2:3b",
             provider="ollama",
             status="cancelled",

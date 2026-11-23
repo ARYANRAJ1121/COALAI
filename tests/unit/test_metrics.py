@@ -97,16 +97,15 @@ def _make_pipeline_ctx(
 def test_record_request_complete_increments_request_counter() -> None:
     """Successful completion → requests_total increments with status=success."""
     ctx = _make_pipeline_ctx()
-    tenant_str = str(ctx.tenant_context.tenant_id)
 
     before = requests_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", status="success"
+        model="llama3.2:3b", provider="ollama", status="success"
     )._value.get()
 
     record_request_complete(ctx, status="success")
 
     after = requests_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", status="success"
+        model="llama3.2:3b", provider="ollama", status="success"
     )._value.get()
 
     assert after == before + 1
@@ -115,22 +114,21 @@ def test_record_request_complete_increments_request_counter() -> None:
 def test_record_request_complete_increments_token_counters() -> None:
     """Token counters (input + output) increment by the correct amounts."""
     ctx = _make_pipeline_ctx(input_tokens=20, output_tokens=8)
-    tenant_str = str(ctx.tenant_context.tenant_id)
 
     before_in = tokens_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", token_type="input"
+        model="llama3.2:3b", provider="ollama", token_type="input"
     )._value.get()
     before_out = tokens_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", token_type="output"
+        model="llama3.2:3b", provider="ollama", token_type="output"
     )._value.get()
 
     record_request_complete(ctx, status="success")
 
     after_in = tokens_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", token_type="input"
+        model="llama3.2:3b", provider="ollama", token_type="input"
     )._value.get()
     after_out = tokens_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", token_type="output"
+        model="llama3.2:3b", provider="ollama", token_type="output"
     )._value.get()
 
     assert after_in == before_in + 20
@@ -152,21 +150,17 @@ def test_record_request_complete_records_stream_route_tokens_and_timings() -> No
     ctx.stream_input_tokens = 20
     ctx.stream_output_tokens = 8
 
-    tenant_id = str(ctx.tenant_id)
     request_before = requests_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         status="success",
     )._value.get()
     input_before = tokens_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         token_type="input",
     )._value.get()
     output_before = tokens_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         token_type="output",
@@ -181,19 +175,16 @@ def test_record_request_complete_records_stream_route_tokens_and_timings() -> No
     record_request_complete(ctx, status="success")
 
     assert requests_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         status="success",
     )._value.get() == request_before + 1
     assert tokens_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         token_type="input",
     )._value.get() == input_before + 20
     assert tokens_total.labels(
-        tenant_id=tenant_id,
         model=ctx.selected_model,
         provider=ctx.selected_provider,
         token_type="output",
@@ -223,16 +214,15 @@ def test_record_request_complete_never_raises_on_broken_ctx() -> None:
 def test_record_request_complete_error_status() -> None:
     """Error status is recorded correctly on the counter label."""
     ctx = _make_pipeline_ctx()
-    tenant_str = str(ctx.tenant_context.tenant_id)
 
     before = requests_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", status="provider_timeout"
+        model="llama3.2:3b", provider="ollama", status="provider_timeout"
     )._value.get()
 
     record_request_complete(ctx, status="provider_timeout")
 
     after = requests_total.labels(
-        tenant_id=tenant_str, model="llama3.2:3b", provider="ollama", status="provider_timeout"
+        model="llama3.2:3b", provider="ollama", status="provider_timeout"
     )._value.get()
 
     assert after == before + 1
@@ -294,11 +284,11 @@ def test_record_redis_failure_increments_counter() -> None:
 
 def test_record_rate_limit_exceeded_increments_counter() -> None:
     tenant_id = str(uuid.uuid4())
-    before = rate_limit_exceeded_total.labels(tenant_id=tenant_id)._value.get()
+    before = rate_limit_exceeded_total._value.get()
 
     record_rate_limit_exceeded(tenant_id=tenant_id)
 
-    after = rate_limit_exceeded_total.labels(tenant_id=tenant_id)._value.get()
+    after = rate_limit_exceeded_total._value.get()
 
     assert after == before + 1
 

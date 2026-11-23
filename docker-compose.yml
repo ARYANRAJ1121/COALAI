@@ -4,15 +4,15 @@ services:
     image: postgres:16-alpine
     container_name: coalai_postgres
     environment:
-      POSTGRES_USER: coalai
-      POSTGRES_PASSWORD: coalai
-      POSTGRES_DB: coalai
+      POSTGRES_USER: ${POSTGRES_USER:-coalai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-coalai}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U coalai -d coalai"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -21,8 +21,11 @@ services:
   redis:
     image: redis:7-alpine
     container_name: coalai_redis
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -34,7 +37,7 @@ services:
     image: ollama/ollama:latest
     container_name: coalai_ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
@@ -51,13 +54,16 @@ services:
     container_name: coalai_app
     stop_grace_period: 35s
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://coalai:coalai@postgres:5432/coalai
-      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-coalai}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-coalai}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_DEFAULT_MODEL: llama3.2:3b
       APP_DEBUG: "false"
+      METRICS_API_KEY_FILE: /run/secrets/metrics_token
+    secrets:
+      - metrics_token
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,7 +82,9 @@ services:
     image: prom/prometheus:v2.54.1
     container_name: coalai_prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    secrets:
+      - metrics_token
     volumes:
       - ./dashboards/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -95,13 +103,12 @@ services:
     image: grafana/grafana:11.2.0
     container_name: coalai_grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: coalai
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./dashboards/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
@@ -114,3 +121,7 @@ volumes:
   ollama_data:
   prometheus_data:
   grafana_data:
+
+secrets:
+  metrics_token:
+    file: ./.secrets/metrics_token

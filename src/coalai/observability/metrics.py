@@ -10,8 +10,8 @@ Usage pattern:
 
 Design rules:
   - Labels must be low-cardinality (no request_id, no raw content).
-  - tenant_id is included for per-tenant dashboards but must be
-    verified (from TenantContext) — never from raw request data.
+  - Tenant identifiers are excluded from metric labels to protect tenant
+    identity and avoid unbounded tenant cardinality.
   - All record_* functions are synchronous and non-blocking.
     They never raise — a metrics failure must never affect a request.
 """
@@ -52,7 +52,7 @@ _TOKEN_BUCKETS = (
 requests_total = Counter(
     "coalai_requests_total",
     "Total number of COALAI requests by outcome.",
-    ["tenant_id", "model", "provider", "status"],   # status: success | error_type
+    ["model", "provider", "status"],   # status: success | error_type
 )
 
 request_duration_seconds = Histogram(
@@ -74,7 +74,7 @@ provider_latency_seconds = Histogram(
 tokens_total = Counter(
     "coalai_tokens_total",
     "Total tokens processed (input and output separately).",
-    ["tenant_id", "model", "provider", "token_type"],   # token_type: input | output
+    ["model", "provider", "token_type"],   # token_type: input | output
 )
 
 tokens_per_request = Histogram(
@@ -148,7 +148,6 @@ auth_cache_misses_total = Counter(
 rate_limit_exceeded_total = Counter(
     "coalai_rate_limit_exceeded_total",
     "Rate limit rejections.",
-    ["tenant_id"],
 )
 
 # ── Active requests gauge ─────────────────────────────────────────────────────
@@ -171,14 +170,12 @@ def record_request_complete(ctx: "PipelineContext", *, status: str) -> None:
     Never raises — metric failures must not affect request handling.
     """
     try:
-        tenant_id = str(ctx.tenant_id) if ctx.tenant_id else "unknown"
         provider = ctx.result.provider_used if ctx.result else (ctx.selected_provider or "unknown")
         model = ctx.result.model_used if ctx.result else (ctx.selected_model or ctx.model_hint or "unknown")
         stream = str(ctx.stream).lower()
 
         # Request counter
         requests_total.labels(
-            tenant_id=tenant_id,
             model=model,
             provider=provider,
             status=status,
@@ -201,13 +198,13 @@ def record_request_complete(ctx: "PipelineContext", *, status: str) -> None:
         # Token counters (buffered and streaming requests).
         if ctx.input_tokens:
             tokens_total.labels(
-                tenant_id=tenant_id, model=model, provider=provider, token_type="input"
+                model=model, provider=provider, token_type="input"
             ).inc(ctx.input_tokens)
             tokens_per_request.labels(model=model, token_type="input").observe(ctx.input_tokens)
 
         if ctx.output_tokens:
             tokens_total.labels(
-                tenant_id=tenant_id, model=model, provider=provider, token_type="output"
+                model=model, provider=provider, token_type="output"
             ).inc(ctx.output_tokens)
             tokens_per_request.labels(model=model, token_type="output").observe(ctx.output_tokens)
 
@@ -254,9 +251,9 @@ def record_accounting_failure(*, phase: str) -> None:
 
 
 def record_rate_limit_exceeded(*, tenant_id: str) -> None:
-    """Record a rate limit rejection."""
+    """Record a rate-limit rejection without labeling it by tenant."""
     try:
-        rate_limit_exceeded_total.labels(tenant_id=tenant_id).inc()
+        rate_limit_exceeded_total.inc()
     except Exception:
         pass
 

@@ -3,8 +3,8 @@ Redis client wrapper.
 
 All Redis access goes through this module. No other module imports redis directly.
 
-Failure policy per use case (v0.3 §11):
-  - Rate limiting:    fail open (allow request, emit metric)
+Failure policy per use case:
+  - Rate limiting and idempotency: fail closed (reject when state is unavailable)
   - Exact cache:      fail open (treat as miss)
   - Circuit breaker:  fail open (assume CLOSED)
   - Auth key cache:   fail open (fall back to Postgres)
@@ -31,6 +31,26 @@ log = get_logger(__name__)
 
 _client: Redis | None = None
 
+_QUOTA_SCRIPT = """
+local rpm = tonumber(redis.call('GET', KEYS[1]) or '0')
+local rpd = tonumber(redis.call('GET', KEYS[2]) or '0')
+local rpm_limit = tonumber(ARGV[1])
+local rpd_limit = tonumber(ARGV[2])
+if rpm >= rpm_limit then return {0, 1, rpm, rpd} end
+if rpd >= rpd_limit then return {0, 2, rpm, rpd} end
+local new_rpm = redis.call('INCR', KEYS[1])
+if new_rpm == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end
+local new_rpd = redis.call('INCR', KEYS[2])
+if new_rpd == 1 then redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4])) end
+return {1, 0, new_rpm, new_rpd}
+"""
+
+_COMPLETE_IDEMPOTENCY_SCRIPT = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], 'completed', 'EX', tonumber(ARGV[2]))
+return 1
+"""
+
 
 def init_redis() -> None:
     """Create the Redis client. Called once at application startup."""
@@ -42,7 +62,8 @@ def init_redis() -> None:
         socket_connect_timeout=settings.redis_timeout_seconds,
         socket_timeout=settings.redis_timeout_seconds,
     )
-    log.info("redis_client_initialised", url=settings.redis_url)
+    # Avoid logging credentials embedded in Redis URLs.
+    log.info("redis_client_initialised")
 
 
 async def close_redis() -> None:
@@ -159,6 +180,73 @@ async def redis_eval(
         record_redis_failure(use_case=use_case, operation="eval")
         log.warning("redis_eval_failed", use_case=use_case, error=str(exc))
         return None
+
+
+async def redis_check_quotas(
+    *,
+    rpm_key: str,
+    rpd_key: str,
+    rpm_limit: int,
+    rpd_limit: int,
+    rpm_ttl_seconds: int,
+    rpd_ttl_seconds: int,
+) -> tuple[bool, str | None, int, int] | None:
+    """Atomically check and consume both tenant request quotas."""
+    result = await redis_eval(
+        _QUOTA_SCRIPT,
+        keys=[rpm_key, rpd_key],
+        args=[rpm_limit, rpd_limit, rpm_ttl_seconds, rpd_ttl_seconds],
+        use_case="rate_limit",
+    )
+    if result is None:
+        return None
+    try:
+        allowed, reason, rpm_count, rpd_count = (int(value) for value in result)
+    except (TypeError, ValueError) as exc:
+        log.error("redis_quota_response_invalid", error=str(exc))
+        return None
+    reason_text = "rpm" if reason == 1 else "rpd" if reason == 2 else None
+    return bool(allowed), reason_text, rpm_count, rpd_count
+
+
+async def redis_set_if_absent(
+    key: str,
+    value: str,
+    *,
+    ttl_seconds: int,
+    use_case: str,
+) -> bool | None:
+    """Atomically reserve a key with SET NX EX; None means Redis failed."""
+    try:
+        result = await asyncio.wait_for(
+            _get_client().set(key, value, ex=ttl_seconds, nx=True),
+            timeout=settings.redis_timeout_seconds,
+        )
+        return bool(result)
+    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
+        from coalai.observability.metrics import record_redis_failure
+
+        record_redis_failure(use_case=use_case, operation="set_nx")
+        log.warning("redis_set_nx_failed", use_case=use_case, key=key, error=str(exc))
+        return None
+
+
+async def redis_complete_idempotency(
+    key: str,
+    *,
+    expected_value: str,
+    ttl_seconds: int,
+) -> bool | None:
+    """Promote only this request's in-flight reservation to completed."""
+    result = await redis_eval(
+        _COMPLETE_IDEMPOTENCY_SCRIPT,
+        keys=[key],
+        args=[expected_value, ttl_seconds],
+        use_case="idempotency",
+    )
+    if result is None:
+        return None
+    return bool(int(result))
 
 
 async def redis_ping() -> bool:

@@ -277,12 +277,17 @@ class PipelineContext:
 
     @property
     def estimated_cost_usd(self) -> float:
-        """
-        Always 0.0 until Phase 7 (budget enforcement) when real pricing is
-        looked up from the model registry. Recorded in the accounting ledger
-        for observability even when enforcement is disabled.
-        """
-        return 0.0
+        """Estimate the provider cost for this result; cache hits cost zero."""
+        if self.result is None or self.exact_cache_hit:
+            return 0.0
+        from coalai.accounting.cost import calculate_cost
+
+        return calculate_cost(
+            self.result.provider_used,
+            self.result.model_used,
+            input_tokens=self.result.input_tokens,
+            output_tokens=self.result.output_tokens,
+        )
 
     @property
     def outgoing_traceparent(self) -> str:

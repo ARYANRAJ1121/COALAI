@@ -76,8 +76,12 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     cache_ttl_seconds: int = 3600  # 1 hour default
 
+    # Prometheus endpoint authentication. In Compose, use the mounted secret file.
+    metrics_api_key: str = ""
+    metrics_api_key_file: str = ""
+
     # ── CORS ──────────────────────────────────────────────────────────────────
-    cors_allowed_origins: str = "*"
+    cors_allowed_origins: str = ""
     cors_allow_credentials: bool = False
 
     # ── Tracing ───────────────────────────────────────────────────────────────

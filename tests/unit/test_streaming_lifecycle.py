@@ -114,7 +114,6 @@ async def test_stream_finalizes_after_body_and_uses_selected_provider(
     )
     before_active = active_requests._value.get()
     before_requests = requests_total.labels(
-        tenant_id=str(tenant_id),
         model=selected_model,
         provider="groq",
         status="success",
@@ -135,7 +134,6 @@ async def test_stream_finalizes_after_body_and_uses_selected_provider(
     assert ctx.responded_at is not None
     assert active_requests._value.get() == before_active
     assert requests_total.labels(
-        tenant_id=str(tenant_id),
         model=selected_model,
         provider="groq",
         status="success",

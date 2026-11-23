@@ -14,7 +14,9 @@ around the pipeline functions.
 from __future__ import annotations
 
 import asyncio
+import hmac
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -142,8 +144,20 @@ def _get_provider_registry(request: Request) -> ProviderRegistry | None:
 
 
 @router.get("/metrics", tags=["observability"], include_in_schema=False)
-async def metrics() -> Response:
-    """Prometheus scrape endpoint."""
+async def metrics(request: Request) -> Response:
+    """Prometheus scrape endpoint protected by a dedicated bearer secret."""
+    expected_token = settings.metrics_api_key
+    if not expected_token and settings.metrics_api_key_file:
+        try:
+            expected_token = Path(settings.metrics_api_key_file).read_text(encoding="utf-8").strip()
+        except OSError:
+            expected_token = ""
+    if not expected_token:
+        return Response(status_code=404)
+    authorization = request.headers.get("authorization", "")
+    provided_token = authorization[7:] if authorization.startswith("Bearer ") else ""
+    if not hmac.compare_digest(provided_token, expected_token):
+        return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
     content, content_type = get_metrics_response()
     return Response(content=content, media_type=content_type)
 

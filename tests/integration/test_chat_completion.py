@@ -195,6 +195,46 @@ async def test_full_iron_path(
 
 
 @pytest.mark.asyncio
+@respx.mock
+async def test_deterministic_response_cache_skips_second_provider_call(
+    provisioned_key: dict,
+    db_session: AsyncSession,
+    api_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "cache_enabled", True)
+    provider_route = respx.post(
+        f"{settings.ollama_base_url.rstrip('/')}/v1/chat/completions"
+    ).mock(return_value=httpx.Response(200, json=MOCK_OLLAMA_RESPONSE))
+    headers = {"Authorization": f"Bearer {provisioned_key['raw_key']}"}
+    payload = {
+        "model": "llama3.2:3b",
+        "temperature": 0,
+        "messages": [{"role": "user", "content": f"cache integration {uuid.uuid4()}"}],
+    }
+
+    first = await api_client.post("/v1/chat/completions", json=payload, headers=headers)
+    second = await api_client.post("/v1/chat/completions", json=payload, headers=headers)
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["coalai"]["cache_hit"] is False
+    assert second.json()["coalai"]["cache_hit"] is True
+    assert first.json()["coalai"]["cache_type"] is None
+    assert second.json()["coalai"]["cache_type"] == "exact"
+    assert first.json()["coalai"]["request_id"] != second.json()["coalai"]["request_id"]
+    assert provider_route.call_count == 1
+
+    request_ids = [uuid.UUID(first.json()["coalai"]["request_id"]), uuid.UUID(second.json()["coalai"]["request_id"])]
+    ledger_result = await db_session.execute(
+        select(AccountingLedger).where(AccountingLedger.request_id.in_(request_ids))
+    )
+    rows = {row.request_id: row for row in ledger_result.scalars().all()}
+    assert rows[request_ids[0]].cache_hit is False
+    assert rows[request_ids[1]].cache_hit is True
+    assert rows[request_ids[1]].estimated_cost_usd == 0
+
+
+@pytest.mark.asyncio
 async def test_invalid_api_key_returns_401(api_client: AsyncClient) -> None:
     """Request with an invalid API key returns 401."""
     response = await api_client.post(

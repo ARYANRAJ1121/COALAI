@@ -76,8 +76,10 @@ async def test_empty_allowlist_permits_any_model() -> None:
 async def test_daily_quota_exceeded_raises_429() -> None:
     ctx = make_ctx(rpm=1000, rpd=10)
 
-    # Mock Redis so RPM is 1 (ok) but RPD returns 11 (exceeded)
-    with patch("coalai.gateway.pipeline.redis_incr_with_expire", side_effect=[1, 11]):
+    with patch(
+        "coalai.gateway.pipeline.redis_check_quotas",
+        return_value=(False, "rpd", 1, 10),
+    ):
         with pytest.raises(COALAIError) as exc_info:
             await pipeline.run_rate_limit(ctx)
         assert exc_info.value.error_type == COALAIErrorType.DAILY_QUOTA_EXCEEDED
@@ -88,11 +90,24 @@ async def test_daily_quota_exceeded_raises_429() -> None:
 async def test_rpm_quota_exceeded_raises_429() -> None:
     ctx = make_ctx(rpm=5, rpd=1000)
 
-    with patch("coalai.gateway.pipeline.redis_incr_with_expire", return_value=6):
+    with patch(
+        "coalai.gateway.pipeline.redis_check_quotas",
+        return_value=(False, "rpm", 5, 1),
+    ):
         with pytest.raises(COALAIError) as exc_info:
             await pipeline.run_rate_limit(ctx)
         assert exc_info.value.error_type == COALAIErrorType.RATE_LIMITED
         assert exc_info.value.http_status == 429
+
+
+@pytest.mark.asyncio
+async def test_quota_redis_failure_fails_closed() -> None:
+    ctx = make_ctx()
+    with patch("coalai.gateway.pipeline.redis_check_quotas", return_value=None):
+        with pytest.raises(COALAIError) as exc_info:
+            await pipeline.run_rate_limit(ctx)
+    assert exc_info.value.error_type == COALAIErrorType.SERVICE_UNAVAILABLE
+    assert exc_info.value.http_status == 503
 
 
 # ── Idempotency Deduplication ──────────────────────────────────────────────────
@@ -101,7 +116,7 @@ async def test_rpm_quota_exceeded_raises_429() -> None:
 @pytest.mark.asyncio
 async def test_idempotency_in_flight_raises_conflict() -> None:
     ctx = make_ctx(idempotency_key="idem-key-1")
-    with patch("coalai.cache.redis_client.redis_get", return_value="in_flight"):
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
         with pytest.raises(COALAIError) as exc_info:
             await pipeline.check_idempotency(ctx)
         assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
@@ -111,7 +126,7 @@ async def test_idempotency_in_flight_raises_conflict() -> None:
 @pytest.mark.asyncio
 async def test_idempotency_completed_raises_conflict() -> None:
     ctx = make_ctx(idempotency_key="idem-key-2")
-    with patch("coalai.cache.redis_client.redis_get", return_value="completed"):
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
         with pytest.raises(COALAIError) as exc_info:
             await pipeline.check_idempotency(ctx)
         assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
@@ -121,11 +136,29 @@ async def test_idempotency_completed_raises_conflict() -> None:
 @pytest.mark.asyncio
 async def test_idempotency_new_key_sets_in_flight() -> None:
     ctx = make_ctx(idempotency_key="idem-key-new")
-    with patch("coalai.cache.redis_client.redis_get", return_value=None), \
-         patch("coalai.cache.redis_client.redis_set", return_value=True) as mock_set:
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=True) as mock_reserve:
         await pipeline.check_idempotency(ctx)
-        mock_set.assert_called_once()
-        assert "in_flight" in mock_set.call_args[0]
+        mock_reserve.assert_called_once()
+        assert mock_reserve.call_args.args[1].startswith("in_flight:")
+
+
+@pytest.mark.asyncio
+async def test_idempotency_redis_failure_fails_closed() -> None:
+    ctx = make_ctx(idempotency_key="idem-key-unavailable")
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=None):
+        with pytest.raises(COALAIError) as exc_info:
+            await pipeline.check_idempotency(ctx)
+    assert exc_info.value.error_type == COALAIErrorType.SERVICE_UNAVAILABLE
+    assert exc_info.value.http_status == 503
+
+
+@pytest.mark.asyncio
+async def test_idempotency_completion_requires_owned_reservation() -> None:
+    ctx = make_ctx(idempotency_key="idem-key-finalize")
+    with patch("coalai.gateway.pipeline.redis_complete_idempotency", return_value=False):
+        with pytest.raises(COALAIError) as exc_info:
+            await pipeline.finalize_idempotency(ctx)
+    assert exc_info.value.error_type == COALAIErrorType.SERVICE_UNAVAILABLE
 
 
 # ── API Key Revocation & Cache Invalidation ────────────────────────────────────
