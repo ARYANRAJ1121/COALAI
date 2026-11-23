@@ -261,6 +261,66 @@ def record_rate_limit_exceeded(*, tenant_id: str) -> None:
         pass
 
 
+def record_cache_hit(*, cache_type: str) -> None:
+    """Record a response cache hit."""
+    try:
+        cache_hits_total.labels(cache_type=cache_type).inc()
+    except Exception:
+        pass
+
+
+def record_cache_miss(*, cache_type: str) -> None:
+    """Record a response cache miss."""
+    try:
+        cache_misses_total.labels(cache_type=cache_type).inc()
+    except Exception:
+        pass
+
+
+# ── Cache cost savings ────────────────────────────────────────────────────────
+
+cache_saved_tokens_total = Counter(
+    "coalai_cache_saved_tokens_total",
+    "Tokens saved by cache hits.",
+    ["cache_type", "token_type"],
+)
+
+cache_saved_cost_usd_total = Counter(
+    "coalai_cache_saved_cost_usd_total",
+    "Estimated cost saved by cache hits in USD.",
+    ["cache_type"],
+)
+
+cache_saved_latency_seconds = Histogram(
+    "coalai_cache_saved_latency_seconds",
+    "Provider latency avoided by cache hits.",
+    ["cache_type"],
+    buckets=_LATENCY_BUCKETS,
+)
+
+
+def record_cache_savings(
+    *,
+    cache_type: str,
+    input_tokens: int,
+    output_tokens: int,
+    cost_usd: float,
+    saved_latency_ms: float = 0.0,
+) -> None:
+    """Record tokens and cost saved by a cache hit."""
+    try:
+        cache_saved_tokens_total.labels(cache_type=cache_type, token_type="input").inc(input_tokens)
+        cache_saved_tokens_total.labels(cache_type=cache_type, token_type="output").inc(output_tokens)
+        if cost_usd > 0:
+            cache_saved_cost_usd_total.labels(cache_type=cache_type).inc(cost_usd)
+        if saved_latency_ms > 0:
+            cache_saved_latency_seconds.labels(cache_type=cache_type).observe(
+                saved_latency_ms / 1000.0
+            )
+    except Exception:
+        pass
+
+
 def get_metrics_response() -> tuple[bytes, str]:
     """Return (content, content_type) for the /metrics endpoint."""
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST

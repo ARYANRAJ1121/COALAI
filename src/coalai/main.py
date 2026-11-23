@@ -14,11 +14,14 @@ accessible from route handlers.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from coalai.cache.redis_client import close_redis, init_redis
 from coalai.config import settings
@@ -38,6 +41,65 @@ from coalai.reliability.routing import FallbackRouter
 log = get_logger(__name__)
 
 
+class DrainMiddleware:
+    """Count HTTP requests through their final body chunk and reject during shutdown."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        application = scope.get("app")
+        if application is None:
+            await self.app(scope, receive, send)
+            return
+        state = application.state
+        condition: asyncio.Condition | None = getattr(state, "request_condition", None)
+        if condition is None:
+            await self.app(scope, receive, send)
+            return
+
+        async with condition:
+            if getattr(state, "shutting_down", False):
+                await send({
+                    "type": "http.response.start",
+                    "status": 503,
+                    "headers": [(b"content-type", b"application/json")],
+                })
+                await send({
+                    "type": "http.response.body",
+                    "body": b'{"error":{"error_type":"server_shutting_down","message":"The server is shutting down."}}',
+                })
+                return
+            state.in_flight_http_requests += 1
+
+        completed = False
+
+        async def tracked_send(message):
+            nonlocal completed
+            await send(message)
+            if (
+                not completed
+                and message["type"] == "http.response.body"
+                and not message.get("more_body", False)
+            ):
+                completed = True
+                async with condition:
+                    state.in_flight_http_requests -= 1
+                    condition.notify_all()
+
+        try:
+            await self.app(scope, receive, tracked_send)
+        finally:
+            if not completed:
+                async with condition:
+                    state.in_flight_http_requests -= 1
+                    condition.notify_all()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
@@ -47,6 +109,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     configure_logging(debug=settings.debug)
     log.info("coalai_starting", version=settings.app_version, debug=settings.debug)
+    app.state.request_condition = asyncio.Condition()
+    app.state.in_flight_http_requests = 0
+    app.state.shutting_down = False
 
     # Initialize infrastructure
     init_db()
@@ -131,18 +196,39 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         fallback_chain_length=len(default_targets),
     )
 
-    yield  # ← Application is running
-
-    # Teardown
-    log.info("coalai_shutting_down")
-    await ollama.close()
-    if groq is not None:
-        await groq.close()
-    if openrouter is not None:
-        await openrouter.close()
-    await close_db()
-    await close_redis()
-    log.info("coalai_stopped")
+    try:
+        yield  # Application is running
+    finally:
+        # Stop admitting new requests and wait for buffered responses and SSE
+        # streams to finish before closing provider, database, and Redis pools.
+        log.info("coalai_shutting_down")
+        app.state.shutting_down = True
+        condition: asyncio.Condition = app.state.request_condition
+        try:
+            async with condition:
+                await asyncio.wait_for(
+                    condition.wait_for(lambda: app.state.in_flight_http_requests == 0),
+                    timeout=settings.shutdown_drain_timeout_seconds,
+                )
+        except TimeoutError:
+            log.warning(
+                "shutdown_drain_timed_out",
+                in_flight_requests=app.state.in_flight_http_requests,
+                timeout_seconds=settings.shutdown_drain_timeout_seconds,
+            )
+        finally:
+            closers = [ollama.close]
+            if groq is not None:
+                closers.append(groq.close)
+            if openrouter is not None:
+                closers.append(openrouter.close)
+            closers.extend([close_db, close_redis])
+            for close_resource in closers:
+                try:
+                    await close_resource()
+                except Exception:
+                    log.exception("shutdown_resource_close_failed", resource=close_resource.__name__)
+            log.info("coalai_stopped")
 
 
 def create_app() -> FastAPI:
@@ -154,6 +240,20 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
         lifespan=lifespan,
+    )
+
+    # Wrap CORS outside the drain middleware so shutdown rejections retain CORS headers.
+    app.add_middleware(DrainMiddleware)
+
+    # CORS middleware
+    origins = [o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=settings.cors_allow_credentials,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-COALAI-Request-ID"],
     )
 
     # Register routes

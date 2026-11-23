@@ -140,6 +140,27 @@ async def redis_incr_with_expire(
         return None
 
 
+async def redis_eval(
+    script: str,
+    *,
+    keys: list[str],
+    args: list[str | int | float],
+    use_case: str,
+) -> Any | None:
+    """Run an atomic Lua operation; return None when Redis is unavailable."""
+    try:
+        return await asyncio.wait_for(
+            _get_client().eval(script, len(keys), *keys, *args),
+            timeout=settings.redis_timeout_seconds,
+        )
+    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
+        from coalai.observability.metrics import record_redis_failure
+
+        record_redis_failure(use_case=use_case, operation="eval")
+        log.warning("redis_eval_failed", use_case=use_case, error=str(exc))
+        return None
+
+
 async def redis_ping() -> bool:
     """Health check. Returns True if Redis is reachable."""
     try:

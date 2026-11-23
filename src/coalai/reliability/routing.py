@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+from coalai.config import settings
 from coalai.models.contracts import (
     ExecutionResult,
     NormalizedChunk,
@@ -26,7 +27,7 @@ from coalai.models.contracts import (
 from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.observability.logging import get_logger
 from coalai.providers.registry import ProviderRegistry, RouteTarget
-from coalai.reliability.circuit_breaker import CircuitBreaker
+from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
 
 log = get_logger(__name__)
@@ -41,7 +42,7 @@ class _TrackedStream:
         source: AsyncIterator[NormalizedChunk],
         breaker: CircuitBreaker,
         key: str,
-        ticket: int,
+        ticket: int | DistributedTicket,
         *,
         complete: bool = False,
     ) -> None:
@@ -67,7 +68,7 @@ class _TrackedStream:
             return await self._source.__anext__()
         except StopAsyncIteration:
             self._closed = True
-            self._breaker.record_success(self._key, self._ticket)
+            await self._breaker.report_success(self._key, self._ticket)
             raise
         except asyncio.CancelledError:
             await self.aclose()
@@ -75,9 +76,9 @@ class _TrackedStream:
         except COALAIError as exc:
             self._closed = True
             if exc.retryable:
-                self._breaker.record_failure(self._key, self._ticket, exc)
+                await self._breaker.report_failure(self._key, self._ticket, exc)
             else:
-                self._breaker.release(self._key, self._ticket)
+                await self._breaker.report_release(self._key, self._ticket)
             await self._close_source()
             raise
         except Exception:
@@ -96,7 +97,7 @@ class _TrackedStream:
         if self._closed:
             return
         self._closed = True
-        self._breaker.release(self._key, self._ticket)
+        await self._breaker.report_release(self._key, self._ticket)
         await self._close_source()
 
 
@@ -137,7 +138,7 @@ class FallbackRouter:
             key = target.key
 
             try:
-                async with self.circuit_breaker.guard(key) as permitted:
+                async with self.circuit_breaker.guard_async(key) as permitted:
                     if not permitted:
                         log.warning(
                             "circuit_breaker_open_skipping_target",
@@ -166,6 +167,7 @@ class FallbackRouter:
                         seed=ctx.seed,
                         tools=ctx.tools,
                         tool_choice=ctx.tool_choice,
+                        traceparent=ctx.outgoing_traceparent if settings.traceparent_propagation_enabled else None,
                     )
 
                     log.debug("attempting_target_execution", target=key, request_id=str(ctx.request_id))
@@ -225,7 +227,7 @@ class FallbackRouter:
         for idx, target in enumerate(targets):
             key = target.key
 
-            ticket = self.circuit_breaker.can_execute(key)
+            ticket = await self.circuit_breaker.acquire(key)
             if ticket is None:
                 log.warning("circuit_breaker_open_skipping_stream_target", target=key)
                 last_error = COALAIError(
@@ -236,7 +238,7 @@ class FallbackRouter:
 
             provider = self.registry.get_provider(target.provider_id)
             if provider is None:
-                self.circuit_breaker.release(key, ticket)
+                await self.circuit_breaker.report_release(key, ticket)
                 continue
 
             normalized_req = NormalizedRequest(
@@ -250,6 +252,7 @@ class FallbackRouter:
                 seed=ctx.seed,
                 tools=ctx.tools,
                 tool_choice=ctx.tool_choice,
+                traceparent=ctx.outgoing_traceparent if settings.traceparent_propagation_enabled else None,
             )
 
             try:
@@ -264,7 +267,7 @@ class FallbackRouter:
                     return _TrackedStream(first_chunk, chunk_iter, self.circuit_breaker, key, ticket)
 
                 except StopAsyncIteration:
-                    self.circuit_breaker.record_success(key, ticket)
+                    await self.circuit_breaker.report_success(key, ticket)
                     ctx.selected_provider = target.provider_id
                     ctx.selected_model = target.model
                     ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
@@ -278,18 +281,18 @@ class FallbackRouter:
                     )
 
                 except asyncio.CancelledError:
-                    self.circuit_breaker.release(key, ticket)
+                    await self.circuit_breaker.report_release(key, ticket)
                     raise
 
                 except COALAIError as exc:
                     if not exc.retryable:
-                        self.circuit_breaker.release(key, ticket)
+                        await self.circuit_breaker.report_release(key, ticket)
                     else:
-                        self.circuit_breaker.record_failure(key, ticket, exc)
+                        await self.circuit_breaker.report_failure(key, ticket, exc)
                     raise
 
                 except Exception:
-                    self.circuit_breaker.release(key, ticket)
+                    await self.circuit_breaker.report_release(key, ticket)
                     raise
 
             except COALAIError as exc:

@@ -20,7 +20,9 @@ Design Rules:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -66,6 +68,88 @@ class _CircuitEntry:
     consecutive_successes: int = 0
     opened_at: float | None = None
     trial_deadlines: list[float] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DistributedTicket:
+    """Opaque ticket for an admission made against shared Redis state."""
+
+    generation: int
+    lease_id: str | None = None
+    remote: bool = True
+
+
+_ACQUIRE_SCRIPT = """
+local state = redis.call('HGET', KEYS[1], 'state')
+if not state then
+  state = 'closed'
+  redis.call('HSET', KEYS[1], 'state', state, 'generation', 0, 'failures', 0, 'successes', 0)
+end
+local generation = tonumber(redis.call('HGET', KEYS[1], 'generation') or '0')
+local now = tonumber(ARGV[1])
+local recovery = tonumber(ARGV[2])
+local max_trials = tonumber(ARGV[3])
+local lease_seconds = tonumber(ARGV[4])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+if state == 'open' then
+  local opened_at = tonumber(redis.call('HGET', KEYS[1], 'opened_at') or now)
+  if now - opened_at < recovery then return {0, generation, state, ''} end
+  state = 'half_open'
+  generation = generation + 1
+  redis.call('HSET', KEYS[1], 'state', state, 'generation', generation, 'successes', 0)
+  redis.call('HDEL', KEYS[1], 'opened_at')
+end
+if state == 'closed' then
+  redis.call('PEXPIRE', KEYS[1], 604800000)
+  return {1, generation, state, ''}
+end
+if redis.call('ZCARD', KEYS[2]) >= max_trials then
+  return {0, generation, 'half_open', ''}
+end
+local lease = ARGV[5]
+redis.call('ZADD', KEYS[2], now + lease_seconds, lease)
+redis.call('PEXPIRE', KEYS[1], 604800000)
+redis.call('PEXPIRE', KEYS[2], math.max(1000, lease_seconds * 2000))
+return {1, generation, 'half_open', lease}
+"""
+
+_REPORT_SCRIPT = """
+local state = redis.call('HGET', KEYS[1], 'state')
+if not state then return 0 end
+local generation = tonumber(redis.call('HGET', KEYS[1], 'generation') or '-1')
+if generation ~= tonumber(ARGV[2]) then return 0 end
+local lease = ARGV[3]
+local action = ARGV[1]
+if state == 'half_open' and lease ~= '' and not redis.call('ZSCORE', KEYS[2], lease) then
+  return 0
+end
+if lease ~= '' then redis.call('ZREM', KEYS[2], lease) end
+if action == 'release' then return 1 end
+if action == 'success' then
+  if state == 'closed' then
+    redis.call('HSET', KEYS[1], 'failures', 0)
+  elseif state == 'half_open' then
+    local successes = redis.call('HINCRBY', KEYS[1], 'successes', 1)
+    if successes >= tonumber(ARGV[6]) then
+      redis.call('HSET', KEYS[1], 'state', 'closed', 'generation', generation + 1, 'failures', 0, 'successes', 0)
+      redis.call('DEL', KEYS[2])
+    end
+  end
+elseif action == 'failure' then
+  if state == 'half_open' then
+    redis.call('HSET', KEYS[1], 'state', 'open', 'generation', generation + 1, 'opened_at', ARGV[4])
+    redis.call('DEL', KEYS[2])
+  elseif state == 'closed' then
+    local failures = redis.call('HINCRBY', KEYS[1], 'failures', 1)
+    if failures >= tonumber(ARGV[5]) then
+      redis.call('HSET', KEYS[1], 'state', 'open', 'generation', generation + 1, 'opened_at', ARGV[4])
+      redis.call('DEL', KEYS[2])
+    end
+  end
+end
+redis.call('PEXPIRE', KEYS[1], 604800000)
+return 1
+"""
 
 
 class CircuitBreaker:
@@ -242,6 +326,138 @@ class CircuitBreaker:
         entry.consecutive_successes = 0
         entry.opened_at = None
         entry.trial_deadlines.clear()
+
+    @staticmethod
+    def _redis_keys(key: str) -> list[str]:
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        # Shared hash tag keeps both keys in one Redis Cluster slot.
+        return [f"coal:circuit:{{{digest}}}:state", f"coal:circuit:{{{digest}}}:leases"]
+
+    async def acquire(self, key: str) -> int | DistributedTicket | None:
+        """Acquire a local or shared breaker slot; Redis failure degrades locally."""
+        if not settings.circuit_breaker_redis_enabled:
+            return self.can_execute(key)
+        from coalai.cache.redis_client import redis_eval
+
+        lease_id = uuid.uuid4().hex
+        response = await redis_eval(
+            _ACQUIRE_SCRIPT,
+            keys=self._redis_keys(key),
+            args=[
+                time.time(),
+                self.config.recovery_time_seconds,
+                self.config.half_open_max_trials,
+                self.config.canary_timeout_seconds,
+                lease_id,
+            ],
+            use_case="circuit_breaker",
+        )
+        if response is None:
+            return self.can_execute(key)
+        try:
+            allowed, generation, state, returned_lease = response
+            if not int(allowed):
+                return None
+            state = state.decode() if isinstance(state, bytes) else str(state)
+            if state == CircuitState.HALF_OPEN:
+                returned_lease = (
+                    returned_lease.decode()
+                    if isinstance(returned_lease, bytes)
+                    else str(returned_lease)
+                )
+                return DistributedTicket(int(generation), returned_lease)
+            return DistributedTicket(int(generation))
+        except (TypeError, ValueError) as exc:
+            log.warning("circuit_breaker_redis_response_invalid", key=key, error=str(exc))
+            return self.can_execute(key)
+
+    async def _report_shared(
+        self,
+        action: str,
+        key: str,
+        ticket: int | DistributedTicket,
+    ) -> bool:
+        if not isinstance(ticket, DistributedTicket):
+            return False
+        from coalai.cache.redis_client import redis_eval
+
+        response = await redis_eval(
+            _REPORT_SCRIPT,
+            keys=self._redis_keys(key),
+            args=[
+                action,
+                ticket.generation,
+                ticket.lease_id or "",
+                time.time(),
+                self.config.failure_threshold,
+                self.config.half_open_success_threshold,
+            ],
+            use_case="circuit_breaker",
+        )
+        return response is not None
+
+    async def report_success(self, key: str, ticket: int | DistributedTicket) -> None:
+        if isinstance(ticket, DistributedTicket):
+            if await self._report_shared("success", key, ticket):
+                return
+            # Redis failed after admission; record a local best-effort outcome.
+            local_ticket = self.can_execute(key)
+            if local_ticket is not None:
+                self.record_success(key, local_ticket)
+            return
+        self.record_success(key, ticket)
+
+    async def report_failure(
+        self,
+        key: str,
+        ticket: int | DistributedTicket,
+        exc: Exception | None = None,
+    ) -> None:
+        if isinstance(ticket, DistributedTicket):
+            if isinstance(exc, COALAIError) and not exc.retryable:
+                await self.report_release(key, ticket)
+                return
+            if await self._report_shared("failure", key, ticket):
+                return
+            local_ticket = self.can_execute(key)
+            if local_ticket is not None:
+                self.record_failure(key, local_ticket, exc)
+            return
+        self.record_failure(key, ticket, exc)
+
+    async def report_release(self, key: str, ticket: int | DistributedTicket) -> None:
+        if isinstance(ticket, DistributedTicket):
+            if await self._report_shared("release", key, ticket):
+                return
+            local_ticket = self.can_execute(key)
+            if local_ticket is not None:
+                self.release(key, local_ticket)
+            return
+        self.release(key, ticket)
+
+    @asynccontextmanager
+    async def guard_async(self, key: str) -> AsyncIterator[bool]:
+        """Async breaker guard using Redis shared state when available."""
+        ticket = await self.acquire(key)
+        if ticket is None:
+            yield False
+            return
+        try:
+            yield True
+        except asyncio.CancelledError:
+            await self.report_release(key, ticket)
+            raise
+        except COALAIError as exc:
+            if exc.retryable:
+                await self.report_failure(key, ticket, exc)
+            else:
+                await self.report_release(key, ticket)
+            raise
+        except Exception:
+            await self.report_release(key, ticket)
+            raise
+        else:
+            await self.report_success(key, ticket)
 
     @asynccontextmanager
     async def guard(self, key: str) -> AsyncIterator[bool]:

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from coalai.models.errors import COALAIErrorType
@@ -105,6 +105,7 @@ class NormalizedRequest:
     seed: int | None = None
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any | None = None
+    traceparent: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,10 @@ class PipelineContext:
     first_token_at: datetime | None = None
     stream_input_tokens: int = 0
     stream_output_tokens: int = 0
+    trace_flags: str = "01"
+
+    # ── Set by cache module ──────────────────────────────────────────────────
+    exact_cache_hit: bool = False
 
     # ── Set by accounting module ──────────────────────────────────────────────
     # v0.3 Option A: accounting_status is None only if the request returned 503
@@ -278,6 +283,11 @@ class PipelineContext:
         for observability even when enforcement is disabled.
         """
         return 0.0
+
+    @property
+    def outgoing_traceparent(self) -> str:
+        """Create a W3C traceparent with this request's trace ID and a fresh span ID."""
+        return f"00-{self.trace_id}-{uuid4().hex[:16]}-{self.trace_flags}"
 
 
 def utcnow() -> datetime:

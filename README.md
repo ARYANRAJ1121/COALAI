@@ -27,6 +27,8 @@ Every production AI application inevitably confronts provider outages, rate limi
 - **Multi-Tenant Governance** — Dual-window rate limits (RPM & RPD), model allowlists (`enabled_models`), and instant API key revocation with Redis cache eviction.
 - **Monthly Budget Enforcement** — Tenant spending limits enforced at request ingress with `402 Payment Required` rejection when limits are exceeded.
 - **Idempotency Protection** — Pass `coalai_idempotency_key` to avoid duplicate model executions, repeated token costs, or double billing.
+- **Exact Response Cache** — Deterministic, non-streaming requests (`temperature=0` or a supplied `seed`) can be served from a tenant-scoped Redis cache. Cache hits incur no estimated provider cost; caching fails open if Redis is unavailable.
+- **Production Request Controls** — Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP/SSE draining on shutdown.
 - **Durable Two-Phase Accounting** — Guaranteed usage auditing: non-streaming requests persist before returning; streaming requests insert a `PENDING` record before the first SSE chunk and finalize as `CONFIRMED`, `CANCELLED`, or `FAILED`.
 - **Observability** — Built-in Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
 
@@ -312,7 +314,7 @@ pytest tests/integration/ -m integration -v
 | **Phase 2** | **Model Policy & Tenant Controls** | ✅ Completed | Daily RPD quotas, tenant model allowlist, idempotency protection, key revocation |
 | **Phase 3** | **Cost Engine & Ledger Recovery** | ✅ Completed | Real-time token pricing, monthly budget caps, two-phase stream accounting, stale reconciler |
 | **Phase 4** | **Dynamic Routing & API Expansion** | ✅ Completed | `GET /v1/models` catalog, tool & function calling, explainable `routing_reason` |
-| **Phase 5** | **Caching & Production Hardening** | ⏳ In Progress | Exact-match response caching, distributed Redis circuit breaker, OpenTelemetry |
+| **Phase 5** | **Caching & Production Hardening** | ⏳ In Progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
 
 ---
 

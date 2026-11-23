@@ -191,7 +191,11 @@ class OpenRouterProvider:
 
         try:
             response = await asyncio.wait_for(
-                self._client.post("/api/v1/chat/completions", json=payload),
+                self._client.post(
+                    "/api/v1/chat/completions",
+                    json=payload,
+                    headers={"traceparent": request.traceparent} if request.traceparent else None,
+                ),
                 timeout=timeout_seconds,
             )
         except asyncio.TimeoutError:
@@ -276,7 +280,10 @@ class OpenRouterProvider:
         try:
             async with asyncio.timeout(timeout_seconds):
                 async with self._client.stream(
-                    "POST", "/api/v1/chat/completions", json=payload
+                    "POST",
+                    "/api/v1/chat/completions",
+                    json=payload,
+                    headers={"traceparent": request.traceparent} if request.traceparent else None,
                 ) as response:
                     if response.status_code != 200:
                         await response.aread()

@@ -20,8 +20,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from coalai.accounting.cost import calculate_cost
 from coalai.accounting.service import confirm_pending
 from coalai.auth.service import verify_api_key
+from coalai.cache.response_cache import (
+    cache_key_for_request,
+    deserialize_result,
+    get_cached_response,
+    is_cacheable,
+    serialize_result,
+    set_cached_response,
+)
 from coalai.config import settings
 from coalai.db.session import get_db_session, get_session
 from coalai.gateway import pipeline
@@ -53,6 +62,7 @@ from coalai.observability.metrics import (
     active_requests,
     get_metrics_response,
     record_accounting_failure,
+    record_cache_savings,
     record_request_complete,
 )
 from coalai.providers.ollama import OllamaProvider
@@ -266,17 +276,12 @@ async def chat_completions(
         raw_key = _extract_bearer_token(request)
 
         # Stage 1: Build pipeline context
-        ctx = pipeline.build_context(req)
+        ctx = pipeline.build_context(req, traceparent=request.headers.get("traceparent"))
 
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
 
-        # Stage 3: Check tenant budget limit
-        from coalai.accounting.service import check_budget_limit
-        if ctx.tenant_context:
-            await check_budget_limit(ctx.tenant_context.tenant_id, session)
-
-        # Stage 4: Rate limiting & daily quotas (fail-open if Redis unavailable)
+        # Stage 3: Rate limiting & daily quotas (fail-open if Redis unavailable)
         await pipeline.run_rate_limit(ctx)
 
         # Stage 5: Check idempotency
@@ -296,6 +301,60 @@ async def chat_completions(
         retry_policy = _get_retry_policy(request)
 
         if not req.stream:
+            cache_key: str | None = None
+            if is_cacheable(ctx):
+                cache_key = cache_key_for_request(
+                    ctx,
+                    model=model,
+                    route_targets=[
+                        {"provider": target.provider_id, "model": target.model}
+                        for target in targets
+                    ],
+                )
+                cached = await get_cached_response(cache_key)
+                if cached is not None:
+                    try:
+                        ctx.result = deserialize_result(cached)
+                        ctx.exact_cache_hit = True
+                        ctx.selected_provider = ctx.result.provider_used
+                        ctx.selected_model = ctx.result.model_used
+                        ctx.routing_reason = "exact_cache_hit"
+                        saved_cost_usd = calculate_cost(
+                            ctx.result.provider_used,
+                            ctx.result.model_used,
+                            input_tokens=ctx.result.input_tokens,
+                            output_tokens=ctx.result.output_tokens,
+                        )
+                        saved_latency_ms = float(cached.get("provider_latency_ms", 0.0))
+                        record_cache_savings(
+                            cache_type="exact",
+                            input_tokens=ctx.result.input_tokens,
+                            output_tokens=ctx.result.output_tokens,
+                            cost_usd=saved_cost_usd,
+                            saved_latency_ms=saved_latency_ms,
+                        )
+                        log.info(
+                            "response_cache_hit_served",
+                            request_id=str(ctx.request_id),
+                            provider=ctx.result.provider_used,
+                            model=ctx.result.model_used,
+                            saved_input_tokens=ctx.result.input_tokens,
+                            saved_output_tokens=ctx.result.output_tokens,
+                            estimated_cost_saved_usd=saved_cost_usd,
+                            provider_latency_saved_ms=saved_latency_ms,
+                        )
+                    except (TypeError, ValueError) as exc:
+                        log.warning("response_cache_entry_invalid", key=cache_key, error=str(exc))
+                        ctx.result = None
+                        ctx.exact_cache_hit = False
+
+            # Cached requests have no provider charge, so enforce the monthly
+            # spend cap only when an upstream execution is still required.
+            if ctx.result is None and ctx.tenant_context:
+                from coalai.accounting.service import check_budget_limit
+
+                await check_budget_limit(ctx.tenant_context.tenant_id, session)
+
             return await _handle_buffered(
                 ctx=ctx,
                 model=model,
@@ -304,8 +363,13 @@ async def chat_completions(
                 retry_policy=retry_policy,
                 router=fallback_router,
                 session=session,
+                cache_key=cache_key,
             )
         else:
+            if ctx.tenant_context:
+                from coalai.accounting.service import check_budget_limit
+
+                await check_budget_limit(ctx.tenant_context.tenant_id, session)
             streaming_response = await _handle_streaming(
                 ctx=ctx,
                 model=model,
@@ -369,20 +433,22 @@ async def _handle_buffered(
     retry_policy: RetryPolicy,
     router: FallbackRouter | None,
     session: AsyncSession,
+    cache_key: str | None = None,
 ) -> JSONResponse:
     """
     Non-streaming completion.
     Accounting write (CONFIRMED) happens BEFORE HTTP 200 is returned — v0.3 Option A.
     """
     # Stage 5: Execute with circuit breaker & fallback router
-    await pipeline.execute_completion(
-        ctx,
-        model=model,
-        provider=provider,
-        policy=retry_policy,
-        targets=targets,
-        router=router,
-    )
+    if ctx.result is None:
+        await pipeline.execute_completion(
+            ctx,
+            model=model,
+            provider=provider,
+            policy=retry_policy,
+            targets=targets,
+            router=router,
+        )
     assert ctx.result is not None
 
     # Stage 6: Account — must succeed before responding
@@ -391,6 +457,21 @@ async def _handle_buffered(
 
     # Finalize idempotency
     await pipeline.finalize_idempotency(ctx)
+
+    if cache_key is not None and not ctx.exact_cache_hit:
+        await set_cached_response(
+            cache_key,
+            serialize_result(
+                ctx.result,
+                fallback_triggered=bool(
+                    targets
+                    and (
+                        ctx.result.provider_used != targets[0].provider_id
+                        or ctx.result.model_used != targets[0].model
+                    )
+                ),
+            ),
+        )
 
     ctx.http_status = 200
 
@@ -426,8 +507,8 @@ async def _handle_buffered(
             model_used=ctx.result.model_used,
             fallback_triggered=fallback_triggered,
             attempt_number=ctx.result.attempt_number,
-            cache_hit=False,
-            cache_type=None,
+            cache_hit=ctx.exact_cache_hit,
+            cache_type="exact" if ctx.exact_cache_hit else None,
             estimated_cost_usd=ctx.estimated_cost_usd,
             gateway_latency_ms=round(ctx.total_latency_ms - ctx.provider_latency_ms, 1),
             provider_latency_ms=round(ctx.provider_latency_ms, 1),

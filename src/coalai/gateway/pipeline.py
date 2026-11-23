@@ -18,6 +18,7 @@ Pipeline design principles:
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -61,13 +62,38 @@ _DAILY_QUOTA_WINDOW_SECONDS = 86400  # 24-hour window
 # ── Stage 1: Build pipeline context from HTTP request ─────────────────────────
 
 
-def build_context(req: ChatCompletionRequest) -> PipelineContext:
+def build_context(req: ChatCompletionRequest, *, traceparent: str | None = None) -> PipelineContext:
     """
     Create a new PipelineContext from the parsed HTTP request body.
     At this point, tenant identity is not yet known.
+
+    If a W3C traceparent header is provided and propagation is enabled,
+    the trace-id portion is used instead of a random UUID.
     """
     request_id = uuid.uuid4()
-    trace_id = str(uuid.uuid4()).replace("-", "")  # Phase 4: use OTEL trace ID
+
+    # W3C traceparent: "00-<trace-id>-<parent-id>-<flags>"
+    trace_id: str
+    trace_flags = "01"
+    if traceparent and settings.traceparent_propagation_enabled:
+        parts = traceparent.split("-")
+        valid_traceparent = (
+            len(parts) == 4
+            and bool(re.fullmatch(r"[0-9a-f]{2}", parts[0]))
+            and parts[0] != "ff"
+            and bool(re.fullmatch(r"[0-9a-f]{32}", parts[1]))
+            and parts[1] != "0" * 32
+            and bool(re.fullmatch(r"[0-9a-f]{16}", parts[2]))
+            and parts[2] != "0" * 16
+            and bool(re.fullmatch(r"[0-9a-f]{2}", parts[3]))
+        )
+        if valid_traceparent:
+            trace_id = parts[1]
+            trace_flags = parts[3]
+        else:
+            trace_id = str(uuid.uuid4()).replace("-", "")
+    else:
+        trace_id = str(uuid.uuid4()).replace("-", "")  # Phase 4: use OTEL trace ID
 
     # Log request received with null tenant_id (pre-auth — v0.3 FIX 3)
     bind_request_context(
@@ -95,6 +121,7 @@ def build_context(req: ChatCompletionRequest) -> PipelineContext:
         messages=messages,
         model_hint=req.model,
         stream=req.stream,
+        trace_flags=trace_flags,
         max_tokens=req.max_tokens,
         temperature=req.temperature,
         stop=req.stop,
@@ -361,6 +388,7 @@ async def execute_completion(
         seed=ctx.seed,
         tools=ctx.tools,
         tool_choice=ctx.tool_choice,
+        traceparent=ctx.outgoing_traceparent if settings.traceparent_propagation_enabled else None,
     )
 
     attempt_number = 0
@@ -434,6 +462,7 @@ async def execute_stream(
         seed=ctx.seed,
         tools=ctx.tools,
         tool_choice=ctx.tool_choice,
+        traceparent=ctx.outgoing_traceparent if settings.traceparent_propagation_enabled else None,
     )
 
     return await provider.stream(

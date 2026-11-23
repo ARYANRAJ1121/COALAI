@@ -132,7 +132,7 @@ async def write_confirmed(
     event_id = uuid.uuid4()
     now = utcnow()
 
-    cost_usd = calculate_cost(
+    cost_usd = 0.0 if ctx.exact_cache_hit else calculate_cost(
         ctx.result.provider_used,
         ctx.result.model_used,
         input_tokens=ctx.result.input_tokens,

@@ -66,10 +66,27 @@ class Settings(BaseSettings):
     circuit_breaker_half_open_success_threshold: int = 2
     circuit_breaker_half_open_max_trials: int = 2
     circuit_breaker_canary_timeout_seconds: float = 10.0
+    circuit_breaker_redis_enabled: bool = True
 
     # ── Auth ──────────────────────────────────────────────────────────────────
     # How long a verified TenantContext is cached in Redis before re-validation.
     api_key_cache_ttl_seconds: int = 300
+
+    # ── Response Cache ────────────────────────────────────────────────────────
+    cache_enabled: bool = True
+    cache_ttl_seconds: int = 3600  # 1 hour default
+
+    # ── CORS ──────────────────────────────────────────────────────────────────
+    cors_allowed_origins: str = "*"
+    cors_allow_credentials: bool = False
+
+    # ── Tracing ───────────────────────────────────────────────────────────────
+    # When True, the gateway reads an incoming W3C `traceparent` header and
+    # uses its trace-id rather than generating a fresh one.
+    traceparent_propagation_enabled: bool = True
+
+    # Graceful shutdown
+    shutdown_drain_timeout_seconds: float = 30.0
 
     # ── Accounting ────────────────────────────────────────────────────────────
     # PENDING accounting rows older than this window are anomalies.
