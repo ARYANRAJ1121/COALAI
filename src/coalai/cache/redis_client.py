@@ -47,7 +47,7 @@ return {1, 0, new_rpm, new_rpd}
 
 _COMPLETE_IDEMPOTENCY_SCRIPT = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-redis.call('SET', KEYS[1], 'completed', 'EX', tonumber(ARGV[2]))
+redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
 return 1
 """
 
@@ -96,6 +96,22 @@ async def redis_get(key: str, *, use_case: str) -> str | None:
         record_redis_failure(use_case=use_case, operation="get")
         log.warning("redis_get_failed", use_case=use_case, key=key, error=str(exc))
         return None
+
+
+async def redis_get_checked(key: str, *, use_case: str) -> tuple[str | None, bool]:
+    """GET while distinguishing a missing key from Redis unavailability."""
+    try:
+        value = await asyncio.wait_for(
+            _get_client().get(key),
+            timeout=settings.redis_timeout_seconds,
+        )
+        return value, True
+    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
+        from coalai.observability.metrics import record_redis_failure
+
+        record_redis_failure(use_case=use_case, operation="get_checked")
+        log.warning("redis_get_checked_failed", use_case=use_case, key=key, error=str(exc))
+        return None, False
 
 
 async def redis_set(
@@ -235,13 +251,14 @@ async def redis_complete_idempotency(
     key: str,
     *,
     expected_value: str,
+    completed_value: str,
     ttl_seconds: int,
 ) -> bool | None:
     """Promote only this request's in-flight reservation to completed."""
     result = await redis_eval(
         _COMPLETE_IDEMPOTENCY_SCRIPT,
         keys=[key],
-        args=[expected_value, ttl_seconds],
+        args=[expected_value, completed_value, ttl_seconds],
         use_case="idempotency",
     )
     if result is None:

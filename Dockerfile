@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -e ".[dev]"
+    pip install --no-cache-dir .
 
 # Copy source and migrations
 COPY src/ src/
@@ -32,11 +32,5 @@ USER coalai
 
 EXPOSE 8000
 
-# Run migrations then start the server
-CMD ["sh", "-c", "\
-    alembic upgrade head && \
-    exec uvicorn coalai.main:app \
-        --host 0.0.0.0 \
-        --port 8000 \
-        --workers 2 \
-"]
+# Apply schema changes once as a release task, then start gateway workers.
+CMD ["uvicorn", "coalai.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

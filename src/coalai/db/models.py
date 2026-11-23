@@ -96,7 +96,7 @@ class ModelRegistry(Base):
     context_window: Mapped[int] = mapped_column(Integer, nullable=False)
     supports_tools: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     supports_streaming: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # Phase 7: cost per 1k tokens (USD). 0.0 for local/free models.
+    # Per-1k-token rates (USD); zero is reserved for explicitly free models.
     input_cost_per_1k_tokens: Mapped[float] = mapped_column(Numeric(10, 8), nullable=False, default=0.0)
     output_cost_per_1k_tokens: Mapped[float] = mapped_column(Numeric(10, 8), nullable=False, default=0.0)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -137,8 +137,8 @@ class AccountingLedger(Base):
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # 0.0 for local/free models. Populated for future cost visibility.
-    estimated_cost_usd: Mapped[float] = mapped_column(Numeric(12, 8), nullable=False, default=0.0)
+    # NULL means cloud model pricing is unknown; never report unknown as free.
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 8), nullable=True)
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # 'PENDING' (streaming, not yet complete) or 'CONFIRMED' (fully recorded).

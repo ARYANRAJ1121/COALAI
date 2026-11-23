@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import field_validator
+from pathlib import Path
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,12 +27,14 @@ class Settings(BaseSettings):
 
     # ── Database ──────────────────────────────────────────────────────────────
     database_url: str = "postgresql+asyncpg://coalai:coalai@localhost:5432/coalai"
+    database_url_file: str = ""
     db_pool_size: int = 10
     db_max_overflow: int = 20
     db_pool_timeout_seconds: float = 30.0
 
     # ── Redis ─────────────────────────────────────────────────────────────────
     redis_url: str = "redis://localhost:6379/0"
+    redis_url_file: str = ""
     # Any single Redis operation that exceeds this is abandoned (fail-open).
     redis_timeout_seconds: float = 0.5
 
@@ -88,6 +92,23 @@ class Settings(BaseSettings):
     # When True, the gateway reads an incoming W3C `traceparent` header and
     # uses its trace-id rather than generating a fresh one.
     traceparent_propagation_enabled: bool = True
+
+    @model_validator(mode="after")
+    def load_connection_urls_from_secret_files(self) -> Settings:
+        """Allow orchestrators to mount secret URLs as files instead of env vars."""
+        for field_name, file_name in (
+            ("database_url", self.database_url_file),
+            ("redis_url", self.redis_url_file),
+        ):
+            if file_name:
+                try:
+                    secret_value = Path(file_name).read_text(encoding="utf-8").strip()
+                except OSError as exc:
+                    raise ValueError(f"Could not read configured {field_name}_file") from exc
+                if not secret_value:
+                    raise ValueError(f"Configured {field_name}_file is empty")
+                setattr(self, field_name, secret_value)
+        return self
 
     # Graceful shutdown
     shutdown_drain_timeout_seconds: float = 30.0

@@ -236,6 +236,38 @@ async def test_deterministic_response_cache_skips_second_provider_call(
 
 
 @pytest.mark.asyncio
+@respx.mock
+async def test_idempotency_replays_success_without_second_provider_call(
+    provisioned_key: dict,
+    db_session: AsyncSession,
+    api_client: AsyncClient,
+) -> None:
+    provider_route = respx.post(
+        f"{settings.ollama_base_url.rstrip('/')}/v1/chat/completions"
+    ).mock(return_value=httpx.Response(200, json=MOCK_OLLAMA_RESPONSE))
+    headers = {"Authorization": f"Bearer {provisioned_key['raw_key']}"}
+    payload = {
+        "model": "llama3.2:3b",
+        "messages": [{"role": "user", "content": f"idempotency replay {uuid.uuid4()}"}],
+        "coalai_idempotency_key": f"turn-{uuid.uuid4().hex}",
+    }
+
+    first = await api_client.post("/v1/chat/completions", json=payload, headers=headers)
+    replay = await api_client.post("/v1/chat/completions", json=payload, headers=headers)
+
+    assert first.status_code == replay.status_code == 200
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    assert replay.json() == first.json()
+    assert provider_route.call_count == 1
+
+    request_id = uuid.UUID(first.json()["coalai"]["request_id"])
+    ledger = await db_session.execute(
+        select(AccountingLedger).where(AccountingLedger.request_id == request_id)
+    )
+    assert len(ledger.scalars().all()) == 1
+
+
+@pytest.mark.asyncio
 async def test_invalid_api_key_returns_401(api_client: AsyncClient) -> None:
     """Request with an invalid API key returns 401."""
     response = await api_client.post(

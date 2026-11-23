@@ -213,6 +213,8 @@ class PipelineContext:
     stop: list[str] | None = None
     seed: int | None = None
     idempotency_key: str | None = None
+    idempotency_fingerprint: str | None = None
+    idempotency_replay_response: dict[str, Any] | None = None
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any | None = None
     routing_reason: str | None = None
@@ -276,8 +278,8 @@ class PipelineContext:
         return self.result.output_tokens if self.result else self.stream_output_tokens
 
     @property
-    def estimated_cost_usd(self) -> float:
-        """Estimate the provider cost for this result; cache hits cost zero."""
+    def estimated_cost_usd(self) -> float | None:
+        """Estimate provider cost; None means cloud pricing is not configured."""
         if self.result is None or self.exact_cache_hit:
             return 0.0
         from coalai.accounting.cost import calculate_cost

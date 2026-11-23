@@ -31,7 +31,8 @@ new rows — a missing row means the request returned 503, not a data loss.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -54,10 +55,13 @@ class AccountingError(Exception):
 async def check_budget_limit(
     tenant_id: uuid.UUID,
     session: AsyncSession,
+    *,
+    candidate_routes: Sequence[tuple[str, str]] = (),
 ) -> None:
     """
     Check if tenant has a budget limit and whether cumulative monthly spending exceeds it.
-    Raises COALAIError(BUDGET_EXCEEDED, 402) if monthly budget is exhausted.
+    Raises 402 when the monthly cap is exhausted and 503 when cost enforcement
+    cannot be trusted because pricing or ledger data is incomplete.
     """
     execute_fn = getattr(session, "execute", None)
     if execute_fn is None:
@@ -69,9 +73,12 @@ async def check_budget_limit(
         if hasattr(res, "__await__"):
             res = await res
         budget = res.scalar_one_or_none()
-    except Exception:
-        # If session is a mock without awaitable execute, skip budget check gracefully
-        return
+    except SQLAlchemyError as exc:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Tenant budget status is temporarily unavailable.",
+            http_status=503,
+        ) from exc
 
     if not isinstance(budget, Budget):
         return
@@ -80,22 +87,61 @@ async def check_budget_limit(
     if limit_float <= 0.0:
         return
 
+    # A configured cap must not silently treat an unpriced route as free.
+    for provider, model in candidate_routes:
+        if calculate_cost(provider, model, input_tokens=0, output_tokens=0) is None:
+            raise COALAIError(
+                COALAIErrorType.SERVICE_UNAVAILABLE,
+                f"Cannot enforce this tenant's budget because pricing is unknown for model '{model}'.",
+                http_status=503,
+            )
+
     # Calculate total current month spend
     now = utcnow()
-    start_of_month = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    start_of_month = datetime(now.year, now.month, 1, tzinfo=UTC)
 
-    spend_stmt = select(func.coalesce(func.sum(AccountingLedger.estimated_cost_usd), 0.0)).where(
+    base_filter = [
         AccountingLedger.tenant_id == tenant_id,
         AccountingLedger.created_at >= start_of_month,
         AccountingLedger.status.in_(["CONFIRMED", "PENDING"]),
+    ]
+    unknown_stmt = select(func.count()).where(
+        *base_filter,
+        AccountingLedger.estimated_cost_usd.is_(None),
+    )
+    try:
+        unknown_res = execute_fn(unknown_stmt)
+        if hasattr(unknown_res, "__await__"):
+            unknown_res = await unknown_res
+        if int(unknown_res.scalar() or 0) > 0:
+            raise COALAIError(
+                COALAIErrorType.SERVICE_UNAVAILABLE,
+                "Cannot enforce this tenant's budget while prior usage has unknown pricing.",
+                http_status=503,
+            )
+    except COALAIError:
+        raise
+    except SQLAlchemyError as exc:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Tenant budget usage could not be verified.",
+            http_status=503,
+        ) from exc
+
+    spend_stmt = select(func.coalesce(func.sum(AccountingLedger.estimated_cost_usd), 0.0)).where(
+        *base_filter
     )
     try:
         spend_res = execute_fn(spend_stmt)
         if hasattr(spend_res, "__await__"):
             spend_res = await spend_res
         current_spend = float(spend_res.scalar() or 0.0)
-    except Exception:
-        return
+    except SQLAlchemyError as exc:
+        raise COALAIError(
+            COALAIErrorType.SERVICE_UNAVAILABLE,
+            "Tenant budget usage could not be verified.",
+            http_status=503,
+        ) from exc
 
     if current_spend >= float(budget.limit_usd):
         log.warning(
@@ -204,7 +250,7 @@ async def write_pending(
         provider=ctx.selected_provider or "unknown",
         input_tokens=estimated_input_tokens,
         output_tokens=0,  # Not yet known; updated in Phase 2
-        estimated_cost_usd=0.0,  # Updated in Phase 2
+        estimated_cost_usd=None,  # Set when final tokens and pricing are known.
         cache_hit=False,
         trace_id=ctx.trace_id,
         status="PENDING",

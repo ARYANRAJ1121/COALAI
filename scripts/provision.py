@@ -31,7 +31,7 @@ import uuid
 # Ensure src/ is on the path when running from project root
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from coalai.db.models import ApiKey, Tenant
 from coalai.db.session import close_db, get_session, init_db
@@ -45,6 +45,21 @@ def _generate_raw_key() -> str:
 
 def _hash_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+async def _run_command(args: argparse.Namespace) -> None:
+    init_db()
+    try:
+        if args.command == "create":
+            await cmd_create(args.name, args.key_label, args.rpm, args.rpd)
+        elif args.command == "list":
+            await cmd_list()
+        elif args.command == "issue-key":
+            await cmd_issue_key(args.tenant_id, args.label, args.rpm, args.rpd)
+        elif args.command == "revoke-key":
+            await cmd_revoke_key(args.key_id)
+    finally:
+        await close_db()
 
 
 async def cmd_create(name: str, key_label: str | None, rpm: int, rpd: int) -> None:
@@ -69,6 +84,8 @@ async def cmd_create(name: str, key_label: str | None, rpm: int, rpd: int) -> No
             requests_per_day=rpd,
         )
         session.add(tenant)
+        # Persist the FK target within this transaction before inserting the key.
+        await session.flush()
         session.add(api_key)
 
     print("\n✅  Tenant created successfully")
@@ -100,7 +117,7 @@ async def cmd_list() -> None:
     print(f"\n{'Tenant ID':<38} {'Name':<30} {'Status'}")
     print("-" * 80)
     for t in tenants:
-        print(f"{str(t.tenant_id):<38} {t.name:<30} {t.status}")
+        print(f"{t.tenant_id!s:<38} {t.name:<30} {t.status}")
     print()
 
 
@@ -161,6 +178,8 @@ async def cmd_revoke_key(key_id_str: str) -> None:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description="COALAI provisioning CLI — create tenants and issue API keys."
     )
@@ -199,18 +218,7 @@ def main() -> None:
                     k, _, v = line.partition("=")
                     os.environ.setdefault(k.strip(), v.strip())
 
-    init_db()
-
-    if args.command == "create":
-        asyncio.run(cmd_create(args.name, args.key_label, args.rpm, args.rpd))
-    elif args.command == "list":
-        asyncio.run(cmd_list())
-    elif args.command == "issue-key":
-        asyncio.run(cmd_issue_key(args.tenant_id, args.label, args.rpm, args.rpd))
-    elif args.command == "revoke-key":
-        asyncio.run(cmd_revoke_key(args.key_id))
-
-    asyncio.run(close_db())
+    asyncio.run(_run_command(args))
 
 
 if __name__ == "__main__":

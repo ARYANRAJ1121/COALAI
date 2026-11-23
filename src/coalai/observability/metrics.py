@@ -301,14 +301,14 @@ def record_cache_savings(
     cache_type: str,
     input_tokens: int,
     output_tokens: int,
-    cost_usd: float,
+    cost_usd: float | None,
     saved_latency_ms: float = 0.0,
 ) -> None:
     """Record tokens and cost saved by a cache hit."""
     try:
         cache_saved_tokens_total.labels(cache_type=cache_type, token_type="input").inc(input_tokens)
         cache_saved_tokens_total.labels(cache_type=cache_type, token_type="output").inc(output_tokens)
-        if cost_usd > 0:
+        if cost_usd is not None and cost_usd > 0:
             cache_saved_cost_usd_total.labels(cache_type=cache_type).inc(cost_usd)
         if saved_latency_ms > 0:
             cache_saved_latency_seconds.labels(cache_type=cache_type).observe(

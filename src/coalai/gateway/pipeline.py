@@ -18,9 +18,12 @@ Pipeline design principles:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import asdict
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +38,7 @@ from coalai.auth.service import verify_api_key
 from coalai.cache.redis_client import (
     redis_check_quotas,
     redis_complete_idempotency,
+    redis_get_checked,
     redis_set_if_absent,
 )
 from coalai.config import settings
@@ -61,6 +65,7 @@ log = get_logger(__name__)
 _RATE_LIMIT_WINDOW_SECONDS = 60  # 1-minute sliding window
 _DAILY_QUOTA_WINDOW_SECONDS = 86400  # 24-hour window
 _IDEMPOTENCY_IN_FLIGHT_TTL_SECONDS = 900  # 15 minutes; longer than max stream timeout
+_IDEMPOTENCY_REPLAY_MAX_BYTES = 256 * 1024
 
 
 
@@ -246,38 +251,111 @@ async def check_idempotency(ctx: PipelineContext) -> None:
     tenant_id = str(ctx.tenant_context.tenant_id)
     idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
 
+    fingerprint_payload = {
+        "model": ctx.model_hint,
+        "messages": [asdict(message) for message in ctx.messages],
+        "stream": ctx.stream,
+        "max_tokens": ctx.max_tokens,
+        "temperature": ctx.temperature,
+        "stop": ctx.stop,
+        "seed": ctx.seed,
+        "tools": ctx.tools,
+        "tool_choice": ctx.tool_choice,
+    }
+    ctx.idempotency_fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
     reservation = f"in_flight:{ctx.request_id}"
-    reserved = await redis_set_if_absent(
-        idem_key,
-        reservation,
-        ttl_seconds=_IDEMPOTENCY_IN_FLIGHT_TTL_SECONDS,
-        use_case="idempotency",
+    for _ in range(2):
+        reserved = await redis_set_if_absent(
+            idem_key,
+            reservation,
+            ttl_seconds=_IDEMPOTENCY_IN_FLIGHT_TTL_SECONDS,
+            use_case="idempotency",
+        )
+        if reserved is None:
+            raise COALAIError(
+                COALAIErrorType.SERVICE_UNAVAILABLE,
+                "Idempotency protection is temporarily unavailable; retry shortly.",
+                http_status=503,
+            )
+        if reserved:
+            return
+
+        existing_value, available = await redis_get_checked(idem_key, use_case="idempotency")
+        if not available:
+            raise COALAIError(
+                COALAIErrorType.SERVICE_UNAVAILABLE,
+                "Idempotency protection is temporarily unavailable; retry shortly.",
+                http_status=503,
+            )
+        if existing_value is None:
+            continue
+        if existing_value.startswith("completed:"):
+            try:
+                completed = json.loads(existing_value[len("completed:"):])
+            except json.JSONDecodeError:
+                completed = None
+            if isinstance(completed, dict) and completed.get("fingerprint") != ctx.idempotency_fingerprint:
+                break
+            if (
+                isinstance(completed, dict)
+                and completed.get("fingerprint") == ctx.idempotency_fingerprint
+                and not ctx.stream
+                and isinstance(completed.get("response"), dict)
+            ):
+                ctx.idempotency_replay_response = completed["response"]
+                return
+            if isinstance(completed, dict) and ctx.stream:
+                raise COALAIError(
+                    COALAIErrorType.IDEMPOTENCY_CONFLICT,
+                    "Streaming responses prevent duplicate execution but cannot be replayed. Use a buffered request to enable replay.",
+                    http_status=409,
+                )
+        break
+
+    raise COALAIError(
+        COALAIErrorType.IDEMPOTENCY_CONFLICT,
+        "A request with this idempotency key is already in flight, has completed, or was reused with a different payload.",
+        http_status=409,
     )
-    if reserved is None:
-        raise COALAIError(
-            COALAIErrorType.SERVICE_UNAVAILABLE,
-            "Idempotency protection is temporarily unavailable; retry shortly.",
-            http_status=503,
-        )
-    if not reserved:
-        raise COALAIError(
-            COALAIErrorType.IDEMPOTENCY_CONFLICT,
-            "A request with this idempotency key is already in flight or has completed.",
-            http_status=409,
-        )
 
 
-async def finalize_idempotency(ctx: PipelineContext) -> None:
-    """Mark idempotency key as completed for 24 hours."""
+async def finalize_idempotency(
+    ctx: PipelineContext,
+    *,
+    response_body: dict[str, object] | None = None,
+) -> None:
+    """Persist a successful idempotent result for replay for 24 hours."""
     if not ctx.idempotency_key or not ctx.tenant_context:
         return
 
     tenant_id = str(ctx.tenant_context.tenant_id)
     idem_key = f"coal:idempotency:{tenant_id}:{ctx.idempotency_key}"
 
+    replay_body = response_body if not ctx.stream else None
+    if replay_body is not None:
+        encoded_size = len(json.dumps(replay_body, separators=(",", ":")).encode("utf-8"))
+        if encoded_size > _IDEMPOTENCY_REPLAY_MAX_BYTES:
+            log.warning(
+                "idempotency_response_too_large_to_replay",
+                request_id=str(ctx.request_id),
+                response_size_bytes=encoded_size,
+            )
+            replay_body = None
+
+    completed_record = {
+        "fingerprint": ctx.idempotency_fingerprint,
+        "response": replay_body,
+    }
+    completed_value = "completed:" + json.dumps(
+        completed_record, sort_keys=True, separators=(",", ":")
+    )
     completed = await redis_complete_idempotency(
         idem_key,
         expected_value=f"in_flight:{ctx.request_id}",
+        completed_value=completed_value,
         ttl_seconds=86400,
     )
     if completed is not True:

@@ -110,7 +110,7 @@ class COALAIResponseExtension(BaseModel):
     attempt_number: int
     cache_hit: bool
     cache_type: Literal["exact", "semantic"] | None
-    estimated_cost_usd: float
+    estimated_cost_usd: float | None
     gateway_latency_ms: float
     provider_latency_ms: float
     total_latency_ms: float

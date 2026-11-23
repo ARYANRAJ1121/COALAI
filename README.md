@@ -26,7 +26,7 @@ Every production AI application inevitably confronts provider outages, rate limi
 - **Explainable Routing** — Every response includes `coalai.routing_reason` (`primary_target`, `fallback_groq:...`, etc.) for transparent routing rationale.
 - **Multi-Tenant Governance** — Dual-window rate limits (RPM & RPD), model allowlists (`enabled_models`), and instant API key revocation with Redis cache eviction.
 - **Monthly Budget Enforcement** — Tenant spending limits enforced at request ingress with `402 Payment Required` rejection when limits are exceeded.
-- **Idempotency Protection** — Pass `coalai_idempotency_key` to avoid duplicate model executions, repeated token costs, or double billing.
+- **Idempotency Protection** — Pass `coalai_idempotency_key` to avoid duplicate model executions. Successful buffered responses up to 256 KiB replay for 24 hours when retried with the same key and payload; reusing a key with a different payload returns 409. Streaming and larger responses are deduplicated but are not replayable.
 - **Exact Response Cache** — Deterministic, non-streaming requests (`temperature=0` or a supplied `seed`) can be served from a tenant-scoped Redis cache. Cache hits incur no estimated provider cost; caching fails open if Redis is unavailable.
 - **Production Request Controls** — Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP/SSE draining on shutdown.
 - **Durable Two-Phase Accounting** — Guaranteed usage auditing: non-streaming requests persist before returning; streaming requests insert a `PENDING` record before the first SSE chunk and finalize as `CONFIRMED`, `CANCELLED`, or `FAILED`.
@@ -204,6 +204,14 @@ curl http://localhost:8000/v1/chat/completions \
 }
 ```
 
+`estimated_cost_usd` is `0.0` for local Ollama and explicitly free models,
+a calculated amount when a cloud model has a configured rate, and `null` when
+pricing is unknown. A tenant with a monthly budget cannot use a route whose
+price is unknown because the gateway cannot safely enforce that cap.
+
+For single-host TLS deployment, secret-file configuration, backups, migrations,
+and load checks, see [Production Deployment](docs/production-deployment.md).
+
 ### 2. List Models (`GET /v1/models`)
 
 Returns all models registered and accessible to the calling tenant (dynamically filtered by the tenant's allowlist):
@@ -258,7 +266,7 @@ All errors return structured JSON with an `error_type`, descriptive `message`, a
 | `402 Payment Required` | `budget_exceeded` | Tenant monthly spending limit reached |
 | `403 Forbidden` | `model_access_denied` | Model not permitted in tenant's allowlist |
 | `404 Not Found` | `model_not_found` | Requested model disabled or unregistered |
-| `409 Conflict` | `idempotency_conflict` | Request with identical idempotency key in-flight or completed |
+| `409 Conflict` | `idempotency_conflict` | Key is in-flight, reused with a different payload, or the original was a non-replayable stream |
 | `429 Too Many Requests` | `rate_limited` / `daily_quota_exceeded` | Tenant exceeded minute (RPM) or daily (RPD) quota |
 | `503 Service Unavailable` | `all_providers_failed` / `accounting_write_failed` | All fallback tiers failed or ledger could not be persisted |
 | `504 Gateway Timeout` | `provider_timeout` | Provider did not respond within configured timeout |

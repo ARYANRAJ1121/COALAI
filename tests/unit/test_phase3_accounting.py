@@ -36,9 +36,13 @@ def test_openrouter_free_model_is_zero_cost() -> None:
 
 
 def test_commercial_model_calculates_positive_cost() -> None:
-    # Groq rate: 0.00005 per 1k in, 0.00008 per 1k out
-    cost = calculate_cost("groq", "llama-3.1-8b-instant", input_tokens=1000, output_tokens=1000)
-    assert cost == pytest.approx(0.00013, rel=1e-5)
+    # Groq GPT-OSS 120B: $0.15/M input and $0.60/M output.
+    cost = calculate_cost("groq", "openai/gpt-oss-120b", input_tokens=1000, output_tokens=1000)
+    assert cost == pytest.approx(0.00075, rel=1e-5)
+
+
+def test_unpriced_cloud_model_is_unknown_not_free() -> None:
+    assert calculate_cost("groq", "brand-new-model", input_tokens=1000, output_tokens=1000) is None
 
 
 # ── Tenant Budget Enforcement ─────────────────────────────────────────────────
@@ -56,10 +60,11 @@ async def test_budget_exceeded_raises_402() -> None:
     )
 
     session = MagicMock()
-    # First query returns budget, second query returns $55 spend
+    # Budget, unknown-cost row count, and spend total.
     budget_result = MagicMock(scalar_one_or_none=MagicMock(return_value=mock_budget))
+    unknown_result = MagicMock(scalar=MagicMock(return_value=0))
     spend_result = MagicMock(scalar=MagicMock(return_value=55.0))
-    session.execute = AsyncMock(side_effect=[budget_result, spend_result])
+    session.execute = AsyncMock(side_effect=[budget_result, unknown_result, spend_result])
 
     with pytest.raises(COALAIError) as exc_info:
         await check_budget_limit(tenant_id, session)
@@ -81,10 +86,53 @@ async def test_budget_within_limit_passes() -> None:
 
     session = MagicMock()
     budget_result = MagicMock(scalar_one_or_none=MagicMock(return_value=mock_budget))
+    unknown_result = MagicMock(scalar=MagicMock(return_value=0))
     spend_result = MagicMock(scalar=MagicMock(return_value=20.0))  # $20 spend
-    session.execute = AsyncMock(side_effect=[budget_result, spend_result])
+    session.execute = AsyncMock(side_effect=[budget_result, unknown_result, spend_result])
 
     await check_budget_limit(tenant_id, session)
+
+
+@pytest.mark.asyncio
+async def test_budget_rejects_candidate_route_without_known_pricing() -> None:
+    from coalai.db.models import Budget
+
+    tenant_id = uuid.uuid4()
+    budget = Budget(tenant_id=tenant_id, limit_usd=10.0, period="MONTHLY")
+    session = MagicMock()
+    session.execute = AsyncMock(
+        return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=budget))
+    )
+    with pytest.raises(COALAIError) as exc_info:
+        await check_budget_limit(
+            tenant_id,
+            session,
+            candidate_routes=[("groq", "unknown-paid-model")],
+        )
+    assert exc_info.value.http_status == 503
+
+
+@pytest.mark.asyncio
+async def test_budget_fails_closed_when_prior_usage_has_unknown_cost() -> None:
+    from coalai.db.models import Budget
+
+    tenant_id = uuid.uuid4()
+    budget = Budget(tenant_id=tenant_id, limit_usd=10.0, period="MONTHLY")
+    session = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[
+            MagicMock(scalar_one_or_none=MagicMock(return_value=budget)),
+            MagicMock(scalar=MagicMock(return_value=1)),
+        ]
+    )
+    with pytest.raises(COALAIError) as exc_info:
+        await check_budget_limit(tenant_id, session)
+    assert exc_info.value.error_type == COALAIErrorType.SERVICE_UNAVAILABLE
+
+
+def test_prices_are_scoped_to_provider_and_exact_model_id() -> None:
+    assert calculate_cost("openrouter", "openai/gpt-oss-120b", input_tokens=1, output_tokens=1) is None
+    assert calculate_cost("groq", "prefix/openai/gpt-oss-120b", input_tokens=1, output_tokens=1) is None
 
 
 @pytest.mark.asyncio

@@ -300,6 +300,13 @@ async def chat_completions(
 
         # Stage 5: Check idempotency
         await pipeline.check_idempotency(ctx)
+        if ctx.idempotency_replay_response is not None:
+            ctx.http_status = 200
+            return JSONResponse(
+                content=ctx.idempotency_replay_response,
+                status_code=200,
+                headers={"Idempotency-Replayed": "true"},
+            )
 
         # Stage 6: Resolve model policy & targets
         model = await pipeline.resolve_and_validate_model(ctx, session=session)
@@ -367,7 +374,11 @@ async def chat_completions(
             if ctx.result is None and ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(ctx.tenant_context.tenant_id, session)
+                await check_budget_limit(
+                    ctx.tenant_context.tenant_id,
+                    session,
+                    candidate_routes=[(target.provider_id, target.model) for target in targets],
+                )
 
             return await _handle_buffered(
                 ctx=ctx,
@@ -383,7 +394,11 @@ async def chat_completions(
             if ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(ctx.tenant_context.tenant_id, session)
+                await check_budget_limit(
+                    ctx.tenant_context.tenant_id,
+                    session,
+                    candidate_routes=[(target.provider_id, target.model) for target in targets],
+                )
             streaming_response = await _handle_streaming(
                 ctx=ctx,
                 model=model,
@@ -469,9 +484,6 @@ async def _handle_buffered(
     await pipeline.run_accounting_confirmed(ctx, session)
     await session.commit()
 
-    # Finalize idempotency
-    await pipeline.finalize_idempotency(ctx)
-
     if cache_key is not None and not ctx.exact_cache_hit:
         await set_cached_response(
             cache_key,
@@ -531,7 +543,9 @@ async def _handle_buffered(
             routing_reason=ctx.routing_reason or ("fallback_target" if fallback_triggered else "primary_target"),
         ),
     )
-    return JSONResponse(content=response.model_dump(), status_code=200)
+    response_body = response.model_dump()
+    await pipeline.finalize_idempotency(ctx, response_body=response_body)
+    return JSONResponse(content=response_body, status_code=200)
 
 
 async def _handle_streaming(

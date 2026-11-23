@@ -1,0 +1,6 @@
+{$COALAI_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000 {
+		flush_interval -1
+	}
+}

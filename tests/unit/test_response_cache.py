@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
@@ -121,7 +122,7 @@ def test_cached_result_reconstructs_without_a_provider_attempt() -> None:
         input_tokens=8,
         output_tokens=3,
         provider_used="groq",
-        model_used="llama-3.1-8b-instant",
+        model_used="openai/gpt-oss-20b",
         provider_request_id="provider-id",
         execution_started_at=now,
         execution_completed_at=now,
@@ -145,11 +146,15 @@ def test_estimated_cost_uses_pricing_and_cache_hits_cost_zero() -> None:
         input_tokens=1000,
         output_tokens=1000,
         provider_used="groq",
-        model_used="llama-3.1-8b-instant",
+        model_used="openai/gpt-oss-20b",
         provider_request_id=None,
         execution_started_at=now,
         execution_completed_at=now,
     )
-    assert ctx.estimated_cost_usd == pytest.approx(0.00013)
+    assert ctx.estimated_cost_usd == pytest.approx(0.000375)
     ctx.exact_cache_hit = True
     assert ctx.estimated_cost_usd == 0.0
+
+    ctx.exact_cache_hit = False
+    ctx.result = replace(ctx.result, model_used="unknown-cloud-model")
+    assert ctx.estimated_cost_usd is None

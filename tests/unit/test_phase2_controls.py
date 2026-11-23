@@ -5,6 +5,7 @@ Unit tests for Phase 2: Model policy, Tenant controls, Quotas, Idempotency, and 
 from __future__ import annotations
 
 import uuid
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -117,20 +118,61 @@ async def test_quota_redis_failure_fails_closed() -> None:
 async def test_idempotency_in_flight_raises_conflict() -> None:
     ctx = make_ctx(idempotency_key="idem-key-1")
     with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
-        with pytest.raises(COALAIError) as exc_info:
-            await pipeline.check_idempotency(ctx)
-        assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
-        assert exc_info.value.http_status == 409
+        with patch("coalai.gateway.pipeline.redis_get_checked", return_value=("in_flight:other", True)):
+            with pytest.raises(COALAIError) as exc_info:
+                await pipeline.check_idempotency(ctx)
+    assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
+    assert exc_info.value.http_status == 409
 
 
 @pytest.mark.asyncio
 async def test_idempotency_completed_raises_conflict() -> None:
     ctx = make_ctx(idempotency_key="idem-key-2")
     with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
-        with pytest.raises(COALAIError) as exc_info:
-            await pipeline.check_idempotency(ctx)
-        assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
-        assert exc_info.value.http_status == 409
+        with patch("coalai.gateway.pipeline.redis_get_checked", return_value=("completed", True)):
+            with pytest.raises(COALAIError) as exc_info:
+                await pipeline.check_idempotency(ctx)
+    assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
+    assert exc_info.value.http_status == 409
+
+
+@pytest.mark.asyncio
+async def test_idempotency_replays_completed_response_for_same_payload() -> None:
+    first = make_ctx(idempotency_key="idem-replay")
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=True):
+        await pipeline.check_idempotency(first)
+    response = {"id": "chatcmpl-original", "choices": []}
+    stored = "completed:" + json.dumps(
+        {"fingerprint": first.idempotency_fingerprint, "response": response},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    retry = make_ctx(idempotency_key="idem-replay")
+    retry.tenant_context = first.tenant_context
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
+        with patch("coalai.gateway.pipeline.redis_get_checked", return_value=(stored, True)):
+            await pipeline.check_idempotency(retry)
+    assert retry.idempotency_replay_response == response
+
+
+@pytest.mark.asyncio
+async def test_idempotency_rejects_key_reuse_with_different_payload() -> None:
+    first = make_ctx(idempotency_key="idem-payload")
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=True):
+        await pipeline.check_idempotency(first)
+    stored = "completed:" + json.dumps(
+        {"fingerprint": first.idempotency_fingerprint, "response": {"id": "prior"}},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    retry = make_ctx(idempotency_key="idem-payload")
+    retry.tenant_context = first.tenant_context
+    retry.messages = [Message(role="user", content="different payload")]
+    with patch("coalai.gateway.pipeline.redis_set_if_absent", return_value=False):
+        with patch("coalai.gateway.pipeline.redis_get_checked", return_value=(stored, True)):
+            with pytest.raises(COALAIError) as exc_info:
+                await pipeline.check_idempotency(retry)
+    assert exc_info.value.error_type == COALAIErrorType.IDEMPOTENCY_CONFLICT
 
 
 @pytest.mark.asyncio

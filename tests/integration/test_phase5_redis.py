@@ -6,14 +6,18 @@ import uuid
 import pytest
 import pytest_asyncio
 
+from coalai.cache import redis_client
 from coalai.cache.redis_client import (
     close_redis,
     init_redis,
     redis_check_quotas,
     redis_delete,
+    redis_complete_idempotency,
+    redis_get_checked,
     redis_ping,
     redis_set_if_absent,
 )
+from coalai.gateway import pipeline
 from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.reliability.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 
@@ -104,6 +108,18 @@ async def test_idempotency_reservation_is_atomic(live_redis) -> None:
         )
         assert results.count(True) == 1
         assert results.count(False) == 19
+        # One concurrent contender owns the reservation; only its expected
+        # value can promote that reservation to the saved replay response.
+        owner = next(index for index in range(20) if results[index])
+        assert await redis_complete_idempotency(
+            key,
+            expected_value=f"in_flight:{owner}",
+            completed_value='completed:{"result":"stored"}',
+            ttl_seconds=60,
+        ) is True
+        stored, available = await redis_get_checked(key, use_case="test_idempotency")
+        assert available is True
+        assert stored == 'completed:{"result":"stored"}'
     finally:
         await redis_delete(key, use_case="test_idempotency")
 
@@ -145,3 +161,29 @@ async def test_breaker_state_and_half_open_leases_are_shared_between_instances(l
     finally:
         for redis_key in redis_keys:
             await redis_delete(redis_key, use_case="test_circuit_breaker")
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_and_idempotency_fail_closed_when_redis_is_down(
+    pipeline_ctx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from redis.asyncio import Redis
+
+    unavailable = Redis.from_url(
+        "redis://127.0.0.1:1/0",
+        socket_connect_timeout=0.1,
+        socket_timeout=0.1,
+    )
+    monkeypatch.setattr(redis_client, "_client", unavailable)
+    monkeypatch.setattr(redis_client.settings, "redis_timeout_seconds", 0.15)
+    try:
+        with pytest.raises(COALAIError) as quota_error:
+            await pipeline.run_rate_limit(pipeline_ctx)
+        assert quota_error.value.http_status == 503
+
+        pipeline_ctx.idempotency_key = "redis-outage-test"
+        with pytest.raises(COALAIError) as idempotency_error:
+            await pipeline.check_idempotency(pipeline_ctx)
+        assert idempotency_error.value.http_status == 503
+    finally:
+        await unavailable.aclose()
