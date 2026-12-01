@@ -180,6 +180,8 @@ async def test_full_iron_path(
     assert data["coalai"]["provider_used"] == "ollama"
     assert data["coalai"]["cache_hit"] is False
     assert "request_id" in data["coalai"]
+    assert data["coalai"]["total_latency_ms"] > 0
+    assert data["coalai"]["gateway_latency_ms"] >= 0
 
     request_id = uuid.UUID(data["coalai"]["request_id"])
 

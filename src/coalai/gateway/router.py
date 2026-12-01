@@ -509,6 +509,9 @@ async def _handle_buffered(
         )
     )
 
+    # Snapshot elapsed time before serializing this response. The request finalizer
+    # runs after the handler returns, which is too late for response metadata.
+    ctx.responded_at = utcnow()
     response = ChatCompletionResponse(
         id=f"chatcmpl-{ctx.request_id}",
         model=ctx.result.model_used,
