@@ -48,6 +48,17 @@ from coalai.observability.metrics import record_accounting_failure
 log = get_logger(__name__)
 
 
+# Maps stream outcomes reported by the gateway to terminal ledger statuses.
+# Unknown outcomes are recorded as FAILED rather than silently as CONFIRMED.
+_STREAM_OUTCOME_TO_STATUS = {
+    "success": "CONFIRMED",
+    "confirmed": "CONFIRMED",
+    "cancelled": "CANCELLED",
+    "failed": "FAILED",
+    "stream_error": "FAILED",
+}
+
+
 class AccountingError(Exception):
     """Raised when a critical accounting write fails. Triggers a 503 response."""
 
@@ -308,9 +319,11 @@ async def confirm_pending(
                 output_tokens=actual_output_tokens,
             )
 
-        terminal_status = status.upper() if status else "CONFIRMED"
-        if terminal_status not in ("CONFIRMED", "CANCELLED", "FAILED"):
-            terminal_status = "CONFIRMED"
+        terminal_status = _STREAM_OUTCOME_TO_STATUS.get(
+            (status or "confirmed").lower(), "FAILED"
+        )
+        if terminal_status == "FAILED" and (status or "").lower() not in _STREAM_OUTCOME_TO_STATUS:
+            log.warning("accounting_unknown_stream_outcome", event_id=str(event_id), status=status)
 
         stmt = (
             update(AccountingLedger)
