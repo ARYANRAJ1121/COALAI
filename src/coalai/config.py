@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     # ── Accounting ────────────────────────────────────────────────────────────
     # PENDING accounting rows older than this window are anomalies.
     accounting_pending_ttl_minutes: int = 10
+    # How often this process sweeps stale PENDING rows (seconds). 0 disables the sweep.
+    accounting_reconcile_interval_seconds: float = 300.0
 
     @field_validator("retry_jitter_factor")
     @classmethod

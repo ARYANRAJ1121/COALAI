@@ -36,6 +36,7 @@ from coalai.providers.openrouter import OpenRouterProvider
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker
 from coalai.reliability.retry import RetryPolicy
+from coalai.accounting.recovery import run_reconciliation_loop
 from coalai.reliability.routing import FallbackRouter
 
 log = get_logger(__name__)
@@ -196,12 +197,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         fallback_chain_length=len(default_targets),
     )
 
+    # Background sweep that promotes PENDING rows left by crashed streams.
+    reconcile_stop = asyncio.Event()
+    reconcile_task: asyncio.Task[None] | None = None
+    if settings.accounting_reconcile_interval_seconds > 0:
+        reconcile_task = asyncio.create_task(
+            run_reconciliation_loop(settings.accounting_reconcile_interval_seconds, reconcile_stop)
+        )
+
     try:
         yield  # Application is running
     finally:
         # Stop admitting new requests and wait for buffered responses and SSE
         # streams to finish before closing provider, database, and Redis pools.
         log.info("coalai_shutting_down")
+        reconcile_stop.set()
+        if reconcile_task is not None:
+            await reconcile_task
         app.state.shutting_down = True
         condition: asyncio.Condition = app.state.request_condition
         try:
