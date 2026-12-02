@@ -169,6 +169,37 @@ async def test_confirm_pending_records_outcome_and_cost() -> None:
     session.commit.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("success", "CONFIRMED"),
+        ("cancelled", "CANCELLED"),
+        ("stream_error", "FAILED"),
+        ("something_new", "FAILED"),
+    ],
+)
+async def test_confirm_pending_maps_stream_outcome_to_ledger_status(
+    outcome: str, expected: str
+) -> None:
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.commit = AsyncMock()
+
+    await confirm_pending(
+        uuid.uuid4(),
+        actual_input_tokens=10,
+        actual_output_tokens=5,
+        status=outcome,
+        provider="ollama",
+        model="llama3.2:3b",
+        session=session,
+    )
+
+    stmt = session.execute.await_args.args[0]
+    assert stmt.compile().params["status"] == expected
+
+
 # ── Stale PENDING Recovery Worker ─────────────────────────────────────────────
 
 
