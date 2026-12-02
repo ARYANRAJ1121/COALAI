@@ -286,7 +286,7 @@ GROQ_DEFAULT_MODEL=llama-3.1-8b-instant
 # Cloud Tier 3: OpenRouter (broad model aggregator & emergency fallback)
 OPENROUTER_ENABLED=true
 OPENROUTER_API_KEY=sk-or-v1-your_openrouter_api_key
-OPENROUTER_DEFAULT_MODEL=meta-llama/llama-3.2-3b-instruct:free
+OPENROUTER_DEFAULT_MODEL=meta-llama/llama-3.1-8b-instruct:free
 ```
 
 When enabled, requests targeting `"default"` or `llama3.2:3b` automatically fail over across the active providers if a primary tier errors or its circuit breaker trips.
