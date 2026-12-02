@@ -21,8 +21,7 @@ COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .
 
-# Copy source and migrations
-COPY src/ src/
+# Migrations and alembic config (src/ was already copied above)
 COPY migrations/ migrations/
 COPY alembic.ini .
 
@@ -32,5 +31,6 @@ USER coalai
 
 EXPOSE 8000
 
-# Apply schema changes once as a release task, then start gateway workers.
+# Schema migrations run as a separate one-off `migrate` service in compose,
+# not here, so workers never race each other on Alembic.
 CMD ["uvicorn", "coalai.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

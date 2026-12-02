@@ -12,6 +12,18 @@ services:
       timeout: 5s
       retries: 12
 
+  # One-off schema migration: app starts only after this exits successfully.
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+
   app:
     build:
       context: .
@@ -39,6 +51,8 @@ services:
       retries: 6
       start_period: 20s
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       ollama:
         condition: service_healthy
 
