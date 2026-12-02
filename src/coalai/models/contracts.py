@@ -58,9 +58,8 @@ class TenantQuotas:
     """
     Rate and budget limits for a tenant.
 
-    NOTE (Phase constraint): monetary budget fields are stored here
-    so the data model is complete, but they are NOT enforced until Phase 7.
-    Only requests_per_minute is enforced in Milestone 1 (via Redis counter).
+    Requests per minute and per day are enforced in Redis. Monthly budget
+    limits live in the Budget table and are enforced by check_budget_limit.
     """
 
     requests_per_minute: int

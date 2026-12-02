@@ -248,7 +248,7 @@ async def list_models(
             ("llama3.2:3b", "ollama", 128000, False),
             ("llama3.2:1b", "ollama", 128000, False),
             ("llama-3.1-8b-instant", "groq", 128000, True),
-            ("meta-llama/llama-3.2-3b-instruct:free", "openrouter", 128000, True),
+            ("meta-llama/llama-3.1-8b-instruct:free", "openrouter", 128000, True),
         ]
         for mid, prov, ctx_win, tools in default_models:
             if not allowed or mid in allowed:
@@ -295,7 +295,7 @@ async def chat_completions(
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
 
-        # Stage 3: Rate limiting & daily quotas (fail-open if Redis unavailable)
+        # Stage 3: Rate limiting & daily quotas (fail-closed if Redis unavailable)
         await pipeline.run_rate_limit(ctx)
 
         # Stage 5: Check idempotency
