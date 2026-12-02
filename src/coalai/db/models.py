@@ -159,8 +159,8 @@ class AccountingLedger(Base):
 
 class Budget(Base):
     """
-    Per-tenant budget limits. Schema present from Milestone 1.
-    NOT enforced until Phase 7.
+    Per-tenant monthly budget limits, enforced at request ingress by
+    accounting.service.check_budget_limit (HTTP 402 when exhausted).
     """
 
     __tablename__ = "budgets"

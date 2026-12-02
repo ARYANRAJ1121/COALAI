@@ -31,14 +31,16 @@ puts Caddy in front to obtain and renew HTTPS certificates automatically.
 
 ## Release and schema migrations
 
-Build and deploy the new image, then run the migration as a one-off task before
-replacing the running application:
+Build and deploy the new image. The `migrate` service runs `alembic upgrade head`
+once, and `app` starts only after it exits successfully:
 
 ```sh
-docker compose -f docker-compose.prod.yml build app
-docker compose -f docker-compose.prod.yml run --rm --no-deps app alembic upgrade head
+docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d --remove-orphans
 ```
+
+If a migration fails, `app` does not start. Check the logs with
+`docker compose -f docker-compose.prod.yml logs migrate`.
 
 Take and verify a database backup before every schema change. Run migrations
 once per release, never once per application worker. Review the Alembic revision
