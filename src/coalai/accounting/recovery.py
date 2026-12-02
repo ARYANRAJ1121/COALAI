@@ -12,13 +12,16 @@ The recovery worker:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import asyncio
 
-from sqlalchemy import select, update
+from datetime import timedelta
+
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coalai.config import settings
 from coalai.db.models import AccountingLedger
+from coalai.db.session import get_session
 from coalai.models.contracts import utcnow
 from coalai.observability.logging import get_logger
 
@@ -60,3 +63,26 @@ async def reconcile_stale_pending(
     if count > 0:
         log.warning("stale_pending_accounting_rows_reconciled", count=count, threshold=str(threshold))
     return count
+
+
+async def run_reconciliation_loop(
+    interval_seconds: float,
+    stop: asyncio.Event,
+) -> None:
+    """
+    Periodically reconcile stale PENDING rows until `stop` is set.
+
+    Safe to run in every worker process: the UPDATE only touches rows that are
+    still PENDING, so concurrent sweeps cannot double-process a row. Errors are
+    logged and the loop keeps running, so one bad sweep never stops the sweeper.
+    """
+    while not stop.is_set():
+        try:
+            async with get_session() as session:
+                await reconcile_stale_pending(session)
+        except Exception:
+            log.exception("accounting_reconciliation_sweep_failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
+        except TimeoutError:
+            pass
