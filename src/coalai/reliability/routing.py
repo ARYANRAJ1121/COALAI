@@ -257,7 +257,8 @@ class FallbackRouter:
 
             try:
                 try:
-                    chunk_iter = await provider.stream(normalized_req, timeout_seconds=timeout_seconds)
+                    # Adapters are async generators: calling stream() returns the iterator, not a coroutine.
+                    chunk_iter = provider.stream(normalized_req, timeout_seconds=timeout_seconds)
                     first_chunk = await chunk_iter.__anext__()
                     ctx.selected_provider = target.provider_id
                     ctx.selected_model = target.model

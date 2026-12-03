@@ -31,13 +31,14 @@ class MockProvider:
     def __init__(self, provider_id: str) -> None:
         self.provider_id = provider_id
         self.complete_mock = AsyncMock()
-        self.stream_mock = AsyncMock()
+        self.stream_mock = MagicMock()
 
     async def complete(self, request: NormalizedRequest, *, timeout_seconds: float) -> ExecutionResult:
         return await self.complete_mock(request, timeout_seconds=timeout_seconds)
 
-    async def stream(self, request: NormalizedRequest, *, timeout_seconds: float) -> AsyncIterator[NormalizedChunk]:
-        return await self.stream_mock(request, timeout_seconds=timeout_seconds)
+    def stream(self, request: NormalizedRequest, *, timeout_seconds: float) -> AsyncIterator[NormalizedChunk]:
+        # Real adapters are async generators: calling stream() returns the iterator directly.
+        return self.stream_mock(request, timeout_seconds=timeout_seconds)
 
     async def health_check(self) -> ProviderHealth:
         return ProviderHealth(provider_id=self.provider_id, status=ProviderStatus.HEALTHY, latency_ms=10.0)
@@ -233,7 +234,7 @@ async def test_stream_falls_back_before_first_chunk_and_records_selected_target(
     assert [chunk.content for chunk in chunks] == ["fallback"]
     assert sample_context.selected_provider == "p2"
     assert sample_context.selected_model == "model-b"
-    assert p2.stream_mock.await_count == 1
+    assert p2.stream_mock.call_count == 1
 
 
 @pytest.mark.asyncio

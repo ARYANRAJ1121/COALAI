@@ -559,7 +559,8 @@ async def execute_stream(
         traceparent=ctx.outgoing_traceparent if settings.traceparent_propagation_enabled else None,
     )
 
-    return await provider.stream(
+    # Adapters are async generators: calling stream() returns the iterator, not a coroutine.
+    return provider.stream(
         normalized_req,
         timeout_seconds=settings.provider_streaming_timeout_seconds,
     )
