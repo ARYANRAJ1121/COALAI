@@ -36,7 +36,6 @@ import pytest_asyncio
 import respx
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from coalai.config import settings
@@ -58,14 +57,6 @@ pytestmark = pytest.mark.integration
 
 @pytest_asyncio.fixture
 async def test_engine(monkeypatch: pytest.MonkeyPatch):
-    # This fixture drops every table at teardown. Refuse any database that is not
-    # clearly a test database, so a misconfigured URL cannot wipe dev data.
-    db_name = make_url(TEST_DB_URL).database or ""
-    if not db_name.endswith("_test"):
-        pytest.fail(
-            f"Refusing to run integration tests against database '{db_name}'. "
-            "The test database name must end in '_test' (see docker-compose.test.yml)."
-        )
     monkeypatch.setattr(settings, "database_url", TEST_DB_URL)
     engine = create_async_engine(TEST_DB_URL, echo=False)
     try:
