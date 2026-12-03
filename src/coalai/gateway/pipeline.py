@@ -389,7 +389,9 @@ async def resolve_and_validate_model(
         allowed = ctx.tenant_context.enabled_models
         # Special alias "default" maps to default model
         effective = settings.ollama_default_model if model == "default" else model
-        if model not in allowed and effective not in allowed and "default" not in allowed:
+        # The "default" entry permits only the "default" alias, never arbitrary models.
+        permitted = model in allowed or effective in allowed or (model == "default" and "default" in allowed)
+        if not permitted:
             log.warning(
                 "model_access_denied",
                 tenant_id=str(ctx.tenant_id),
