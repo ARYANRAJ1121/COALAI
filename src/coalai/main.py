@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from coalai.cache.redis_client import close_redis, init_redis
 from coalai.config import settings
+from coalai.console.routes import router as console_router
 from coalai.db.session import close_db, init_db
 from coalai.gateway.router import router
 from coalai.gateway.schemas import ErrorDetail, ErrorResponse
@@ -270,6 +271,7 @@ def create_app() -> FastAPI:
 
     # Register routes
     app.include_router(router)
+    app.include_router(console_router)
 
     # Global exception handlers
     @app.exception_handler(COALAIError)

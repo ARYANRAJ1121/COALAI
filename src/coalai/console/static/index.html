@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>COALAI Console</title>
+    <meta name="description" content="Chat with models through the COALAI gateway." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/console/console.css" />
+    <script src="/console/console.js" defer></script>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar" aria-label="Connection settings">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">C</span>
+          <div>
+            <p class="brand-name">COALAI</p>
+            <p class="brand-sub">Console</p>
+          </div>
+          <span id="status" class="status" data-state="unknown" title="Gateway status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">Checking</span>
+          </span>
+        </div>
+
+        <form id="connect-form" class="panel" autocomplete="off">
+          <label class="field">
+            <span class="label">API key</span>
+            <input id="api-key" type="password" placeholder="coal_…" spellcheck="false" autocapitalize="off" />
+          </label>
+          <label class="check">
+            <input id="remember" type="checkbox" />
+            <span>Keep for this browser tab only</span>
+          </label>
+          <button id="load-models" class="btn btn-secondary" type="submit">Connect</button>
+          <p class="hint">Your key stays in this page. It is never sent anywhere except this gateway.</p>
+        </form>
+
+        <div class="panel">
+          <label class="field">
+            <span class="label">Model</span>
+            <select id="model" disabled>
+              <option value="">Connect to load models</option>
+            </select>
+          </label>
+          <label class="check">
+            <input id="stream" type="checkbox" checked />
+            <span>Stream responses</span>
+          </label>
+          <button id="clear" class="btn btn-ghost" type="button">Clear conversation</button>
+        </div>
+      </aside>
+
+      <main class="chat" aria-label="Conversation">
+        <header class="chat-header">
+          <div>
+            <h1>Conversation</h1>
+            <p id="model-label" class="muted">No model selected</p>
+          </div>
+        </header>
+
+        <section id="thread" class="thread" aria-live="polite" aria-relevant="additions">
+          <div id="empty" class="empty">
+            <h2>Start a conversation</h2>
+            <p>Connect with an API key, pick a model, and send a message. Responses are routed and metered by the gateway.</p>
+          </div>
+        </section>
+
+        <form id="composer" class="composer">
+          <label class="visually-hidden" for="input">Message</label>
+          <textarea id="input" rows="1" placeholder="Message COALAI…" disabled></textarea>
+          <div class="composer-actions">
+            <p class="hint" id="composer-hint">Enter to send · Shift+Enter for a new line</p>
+            <button id="stop" class="btn btn-ghost" type="button" hidden>Stop</button>
+            <button id="send" class="btn btn-primary" type="submit" disabled>Send</button>
+          </div>
+        </form>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>
