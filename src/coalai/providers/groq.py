@@ -298,7 +298,8 @@ class GroqProvider:
                         except ValueError:
                             continue
 
-                        choice = chunk_data.get("choices", [{}])[0]
+                        # The final usage-only chunk arrives with "choices": [].
+                        choice = (chunk_data.get("choices") or [{}])[0]
                         delta = choice.get("delta", {})
                         chunk_content = delta.get("content") or ""
                         chunk_tool_calls = delta.get("tool_calls")
@@ -318,8 +319,8 @@ class GroqProvider:
                         yield NormalizedChunk(
                             content=chunk_content,
                             finish_reason=finish,
-                            input_tokens=input_tokens if finish else None,
-                            output_tokens=output_tokens if finish else None,
+                            input_tokens=input_tokens if (finish or usage) else None,
+                            output_tokens=output_tokens if (finish or usage) else None,
                             tool_calls=chunk_tool_calls,
                         )
 
