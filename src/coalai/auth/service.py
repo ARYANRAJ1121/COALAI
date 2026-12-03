@@ -144,7 +144,7 @@ async def _load_from_db(
             requests_per_minute=api_key.requests_per_minute,
             requests_per_day=api_key.requests_per_day,
         ),
-        enabled_models=[],  # Phase 5+: load from routing_policies table
+        enabled_models=list(tenant.allowed_models or []),
     )
 
 
