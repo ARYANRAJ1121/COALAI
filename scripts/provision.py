@@ -51,7 +51,9 @@ async def _run_command(args: argparse.Namespace) -> None:
     init_db()
     try:
         if args.command == "create":
-            await cmd_create(args.name, args.key_label, args.rpm, args.rpd)
+            await cmd_create(
+                args.name, args.key_label, args.rpm, args.rpd, args.allowed_models
+            )
         elif args.command == "list":
             await cmd_list()
         elif args.command == "issue-key":
@@ -62,7 +64,13 @@ async def _run_command(args: argparse.Namespace) -> None:
         await close_db()
 
 
-async def cmd_create(name: str, key_label: str | None, rpm: int, rpd: int) -> None:
+async def cmd_create(
+    name: str,
+    key_label: str | None,
+    rpm: int,
+    rpd: int,
+    allowed_models: list[str] | None = None,
+) -> None:
     """Create a tenant and issue one API key."""
     raw_key = _generate_raw_key()
     key_hash = _hash_key(raw_key)
@@ -74,6 +82,7 @@ async def cmd_create(name: str, key_label: str | None, rpm: int, rpd: int) -> No
             tenant_id=tenant_id,
             name=name,
             status="active",
+            allowed_models=list(allowed_models or []),
         )
         api_key = ApiKey(
             key_id=key_id,
@@ -95,6 +104,7 @@ async def cmd_create(name: str, key_label: str | None, rpm: int, rpd: int) -> No
     print(f"   Key Label : {key_label or 'default'}")
     print(f"   RPM limit : {rpm}")
     print(f"   RPD limit : {rpd}")
+    print(f"   Models    : {', '.join(allowed_models or []) or 'all'}")
     print()
     print("🔑  API Key (shown ONCE — store this securely):")
     print(f"\n   {raw_key}\n")
@@ -191,6 +201,13 @@ def main() -> None:
     create_p.add_argument("--key-label", default=None, help="Label for the API key")
     create_p.add_argument("--rpm", type=int, default=60, help="Requests per minute limit")
     create_p.add_argument("--rpd", type=int, default=10000, help="Requests per day limit")
+    create_p.add_argument(
+        "--allow-model",
+        action="append",
+        default=[],
+        dest="allowed_models",
+        help="Model id this tenant may use (repeatable). Omit to allow all routable models.",
+    )
 
     # coalai-provision list
     sub.add_parser("list", help="List all tenants")
