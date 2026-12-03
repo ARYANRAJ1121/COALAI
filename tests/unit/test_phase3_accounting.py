@@ -204,13 +204,22 @@ async def test_confirm_pending_maps_stream_outcome_to_ledger_status(
 
 
 @pytest.mark.asyncio
-async def test_reconcile_stale_pending_promotes_rows() -> None:
+async def test_reconcile_stale_pending_prices_and_marks_rows() -> None:
+    select_result = MagicMock()
+    select_result.all.return_value = [
+        (uuid.uuid4(), "groq", "llama-3.1-8b-instant", 1000),
+        (uuid.uuid4(), "ollama", "llama3.2:3b", 500),
+    ]
+    update_result = MagicMock(rowcount=1)
     session = MagicMock()
-    mock_result = MagicMock(rowcount=3)
-    session.execute = AsyncMock(return_value=mock_result)
+    session.execute = AsyncMock(side_effect=[select_result, update_result, update_result])
     session.commit = AsyncMock()
 
     count = await reconcile_stale_pending(session, ttl_minutes=15)
-    assert count == 3
-    session.execute.assert_awaited_once()
+
+    assert count == 2
+    assert session.execute.await_count == 3  # one select, one update per row
     session.commit.assert_awaited_once()
+    # Local Ollama is always free, so the swept local row must price at 0.0.
+    ollama_update = session.execute.await_args_list[2].args[0]
+    assert ollama_update.compile().params["estimated_cost_usd"] == 0.0

@@ -16,9 +16,10 @@ import asyncio
 
 from datetime import timedelta
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from coalai.accounting.cost import calculate_cost
 from coalai.config import settings
 from coalai.db.models import AccountingLedger
 from coalai.db.session import get_session
@@ -26,6 +27,9 @@ from coalai.models.contracts import utcnow
 from coalai.observability.logging import get_logger
 
 log = get_logger(__name__)
+
+# Upper bound on rows priced per sweep. Leftovers are picked up by the next sweep.
+_SWEEP_BATCH_SIZE = 500
 
 
 async def reconcile_stale_pending(
@@ -42,23 +46,46 @@ async def reconcile_stale_pending(
 
     threshold = utcnow() - timedelta(minutes=ttl_minutes)
 
-    # Find matching rows
-    stmt = (
-        update(AccountingLedger)
-        .where(
-            AccountingLedger.status == "PENDING",
-            AccountingLedger.created_at < threshold,
+    stale = (
+        await session.execute(
+            select(
+                AccountingLedger.event_id,
+                AccountingLedger.provider,
+                AccountingLedger.model_id,
+                AccountingLedger.input_tokens,
+            )
+            .where(
+                AccountingLedger.status == "PENDING",
+                AccountingLedger.created_at < threshold,
+            )
+            .limit(_SWEEP_BATCH_SIZE)
         )
-        .values(
-            status="TIMED_OUT",
-            completed_at=utcnow(),
-        )
-        .execution_options(synchronize_session=False)
-    )
+    ).all()
 
-    result = await session.execute(stmt)
+    # Usage for an abandoned stream is unknown. Price it conservatively by
+    # assuming the output is as long as the prompt, so it cannot slip past the
+    # budget at zero cost. Unknown pricing stays NULL, and budget checks refuse
+    # until the route is priced.
+    count = 0
+    now = utcnow()
+    for event_id, provider, model_id, input_tokens in stale:
+        cost = calculate_cost(
+            provider or "unknown",
+            model_id or "unknown",
+            input_tokens=input_tokens,
+            output_tokens=input_tokens,
+        )
+        result = await session.execute(
+            update(AccountingLedger)
+            .where(
+                AccountingLedger.event_id == event_id,
+                AccountingLedger.status == "PENDING",  # guard against a live confirm
+            )
+            .values(status="TIMED_OUT", estimated_cost_usd=cost, completed_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        count += result.rowcount or 0
     await session.commit()
-    count = result.rowcount or 0
 
     if count > 0:
         log.warning("stale_pending_accounting_rows_reconciled", count=count, threshold=str(threshold))
