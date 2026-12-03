@@ -160,6 +160,9 @@ class GroqProvider:
             "messages": messages,
             "stream": request.stream,
         }
+        if request.stream:
+            # Ask for the final usage chunk so streamed token counts reach the ledger.
+            payload["stream_options"] = {"include_usage": True}
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
         if request.temperature is not None:
