@@ -50,7 +50,7 @@ def _cache_key(key_hash: str) -> str:
     return f"{_KEY_PREFIX}{key_hash}"
 
 
-def _tenant_context_to_json(ctx: TenantContext) -> str:
+def _tenant_context_to_json(ctx: TenantContext, expires_at: datetime | None = None) -> str:
     return json.dumps(
         {
             "tenant_id": str(ctx.tenant_id),
@@ -61,8 +61,21 @@ def _tenant_context_to_json(ctx: TenantContext) -> str:
                 "monthly_budget_usd": ctx.quotas.monthly_budget_usd,
             },
             "enabled_models": ctx.enabled_models,
+            # Carried so a cache hit enforces key expiry without a DB round trip.
+            "expires_at": expires_at.isoformat() if expires_at is not None else None,
         }
     )
+
+
+def _cache_entry_expired(data: str) -> bool:
+    """True when a cached entry's key has passed its expiry. Unparseable entries count as expired."""
+    try:
+        expires_raw = json.loads(data).get("expires_at")
+        if expires_raw is None:
+            return False
+        return datetime.now(tz=timezone.utc) > datetime.fromisoformat(expires_raw)
+    except Exception:
+        return True
 
 
 def _tenant_context_from_json(data: str) -> TenantContext:
@@ -83,9 +96,10 @@ def _tenant_context_from_json(data: str) -> TenantContext:
 async def _load_from_db(
     key_hash: str,
     session: AsyncSession,
-) -> TenantContext:
+) -> tuple[TenantContext, datetime | None]:
     """
     Load and verify an API key from PostgreSQL.
+    Returns the TenantContext and the key's expiry (None if it never expires).
     Raises COALAIError on any failure condition.
     """
     stmt = (
@@ -137,7 +151,7 @@ async def _load_from_db(
             "Tenant account is not active",
         )
 
-    return TenantContext(
+    ctx = TenantContext(
         tenant_id=api_key.tenant_id,
         api_key_id=api_key.key_id,
         quotas=TenantQuotas(
@@ -146,6 +160,10 @@ async def _load_from_db(
         ),
         enabled_models=list(tenant.allowed_models or []),
     )
+    expires_at = api_key.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return ctx, expires_at
 
 
 async def revoke_api_key(
@@ -199,21 +217,25 @@ async def verify_api_key(
     cached = await redis_get(_cache_key(key_hash), use_case="auth")
     if cached is not None:
         try:
-            ctx = _tenant_context_from_json(cached)
-            log.debug("auth_cache_hit", key_prefix=log_key_prefix)
-            return ctx
+            if _cache_entry_expired(cached):
+                # Expired key: fall through so the DB path rejects it now, not after the TTL.
+                log.info("auth_cache_entry_expired", key_prefix=log_key_prefix)
+            else:
+                ctx = _tenant_context_from_json(cached)
+                log.debug("auth_cache_hit", key_prefix=log_key_prefix)
+                return ctx
         except Exception as exc:
             # Corrupted cache entry — fall through to DB
             log.warning("auth_cache_corrupted", key_prefix=log_key_prefix, error=str(exc))
 
     # 2. Query PostgreSQL (authoritative source)
     log.debug("auth_cache_miss_querying_db", key_prefix=log_key_prefix)
-    ctx = await _load_from_db(key_hash, session)
+    ctx, expires_at = await _load_from_db(key_hash, session)
 
     # 3. Write back to Redis cache (fire-and-forget — cache write failure is acceptable)
     await redis_set(
         _cache_key(key_hash),
-        _tenant_context_to_json(ctx),
+        _tenant_context_to_json(ctx, expires_at),
         ttl_seconds=settings.api_key_cache_ttl_seconds,
         use_case="auth",
     )
