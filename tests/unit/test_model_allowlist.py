@@ -49,7 +49,7 @@ async def test_load_from_db_carries_tenant_allowlist() -> None:
     session = MagicMock()
     session.execute = AsyncMock(return_value=MagicMock(one_or_none=MagicMock(return_value=row)))
 
-    ctx = await auth_service._load_from_db("hash", session)
+    ctx, _ = await auth_service._load_from_db("hash", session)
 
     assert ctx.enabled_models == ["llama3.2:3b"]
 
@@ -69,7 +69,7 @@ async def test_load_from_db_empty_allowlist_is_unrestricted() -> None:
     session = MagicMock()
     session.execute = AsyncMock(return_value=MagicMock(one_or_none=MagicMock(return_value=row)))
 
-    ctx = await auth_service._load_from_db("hash", session)
+    ctx, _ = await auth_service._load_from_db("hash", session)
 
     assert ctx.enabled_models == []
 
