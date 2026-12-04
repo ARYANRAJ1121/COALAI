@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from sqlalchemy import select
 
+from coalai.cache.redis_client import close_redis, init_redis
 from coalai.db.models import ApiKey, Tenant
 from coalai.db.session import close_db, get_session, init_db
 
@@ -49,6 +50,8 @@ def _hash_key(raw_key: str) -> str:
 
 async def _run_command(args: argparse.Namespace) -> None:
     init_db()
+    # Revoke and suspend evict cache entries, which needs the Redis client.
+    init_redis()
     try:
         if args.command == "create":
             await cmd_create(
@@ -60,8 +63,29 @@ async def _run_command(args: argparse.Namespace) -> None:
             await cmd_issue_key(args.tenant_id, args.label, args.rpm, args.rpd)
         elif args.command == "revoke-key":
             await cmd_revoke_key(args.key_id)
+        elif args.command == "set-tenant-status":
+            await cmd_set_tenant_status(args.tenant_id, args.status)
     finally:
+        await close_redis()
         await close_db()
+
+
+async def cmd_set_tenant_status(tenant_id_str: str, status: str) -> None:
+    try:
+        tenant_id = uuid.UUID(tenant_id_str)
+    except ValueError:
+        print(f"Error: Invalid UUID '{tenant_id_str}'", file=sys.stderr)
+        sys.exit(1)
+
+    from coalai.auth.service import set_tenant_status
+
+    async with get_session() as session:
+        evicted = await set_tenant_status(tenant_id, status, session)
+
+    if evicted is None:
+        print(f"❌  Tenant {tenant_id} not found.", file=sys.stderr)
+        sys.exit(1)
+    print(f"✅  Tenant {tenant_id} is now {status}. {evicted} cached key(s) evicted.")
 
 
 async def cmd_create(
@@ -222,6 +246,13 @@ def main() -> None:
     # coalai-provision revoke-key
     revoke_p = sub.add_parser("revoke-key", help="Revoke an API key and evict from cache")
     revoke_p.add_argument("--key-id", required=True, help="API Key UUID")
+
+    # coalai-provision set-tenant-status
+    status_p = sub.add_parser(
+        "set-tenant-status", help="Suspend or reactivate a tenant and evict its cached keys"
+    )
+    status_p.add_argument("--tenant-id", required=True, help="Tenant UUID")
+    status_p.add_argument("--status", required=True, choices=["active", "suspended"])
 
     args = parser.parse_args()
 
