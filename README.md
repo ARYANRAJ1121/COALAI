@@ -24,7 +24,8 @@ Every production AI application inevitably confronts provider outages, rate limi
 - **Resilient Multi-Provider Fallback** — Automatic, circuit-breaker-protected failover across an ordered tier chain: **Ollama (local)** &rarr; **Groq (cloud)** &rarr; **OpenRouter (cloud emergency)**.
 - **Function & Tool Calling** — End-to-end support for OpenAI tool definitions (`tools`, `tool_choice`, `tool_calls`) across all adapters.
 - **Explainable Routing** — Every response includes `coalai.routing_reason` (`primary_target`, `fallback_groq:...`, etc.) for transparent routing rationale.
-- **Multi-Tenant Governance** — Dual-window rate limits (RPM & RPD), model allowlists (`enabled_models`), and instant API key revocation with Redis cache eviction.
+- **Multi-Tenant Governance** — Dual-window rate limits (RPM & RPD), database-backed model allowlists, and instant API key revocation and tenant suspension, both evicted from the Redis cache immediately.
+- **Built-in Web Console** — A dependency-free chat UI at `/console` with streaming replies, model picker, token and routing details, and a strict Content-Security-Policy.
 - **Monthly Budget Enforcement** — Tenant spending limits enforced at request ingress with `402 Payment Required` rejection when limits are exceeded.
 - **Idempotency Protection** — Pass `coalai_idempotency_key` to avoid duplicate model executions. Successful buffered responses up to 256 KiB replay for 24 hours when retried with the same key and payload; reusing a key with a different payload returns 409. Streaming and larger responses are deduplicated but are not replayable.
 - **Exact Response Cache** — Deterministic, non-streaming requests (`temperature=0` or a supplied `seed`) can be served from a tenant-scoped Redis cache. Cache hits incur no estimated provider cost; caching fails open if Redis is unavailable.
@@ -139,6 +140,8 @@ python scripts/provision.py create --name "my-app" --rpm 60 --rpd 10000
 ```bash
 uvicorn coalai.main:app --reload --port 8000
 ```
+
+Then open the built-in chat console at **http://localhost:8000/console**, paste your API key, pick a model, and start chatting. See [Web Console](#web-console).
 
 ---
 
@@ -293,13 +296,28 @@ When enabled, requests targeting `"default"` or `llama3.2:3b` automatically fail
 
 ---
 
+## Web Console
+
+Open **`/console`** on a running gateway for a chat interface built into the service. It has no build step and no external dependencies.
+
+- Paste an API key to connect. The key stays in the page; tick *Keep for this browser tab only* to keep it across reloads in that tab.
+- Pick one of the models your key is allowed to use.
+- Chat with streamed or buffered replies. Each reply shows token counts and the routing reason.
+- Press **Stop** to cancel a reply, or **Enter** to send (**Shift+Enter** for a new line). If a request fails, your text is restored so you can resend.
+
+The console is served only from a fixed allowlist of files, with a strict Content-Security-Policy (no inline scripts, no framing). It calls the same `/v1` endpoints as any other client.
+
+---
+
 ## Provisioning CLI
 
 Use `scripts/provision.py` to manage tenants and API keys:
 
 ```bash
-# 1. Create a tenant and generate an initial key
-python scripts/provision.py create --name "analytics-team" --rpm 120 --rpd 50000
+# 1. Create a tenant and generate an initial key.
+#    --allow-model is repeatable; omit it to allow every routable model.
+python scripts/provision.py create --name "analytics-team" --rpm 120 --rpd 50000 \
+  --allow-model llama3.2:3b --allow-model llama3.2:1b
 
 # 2. Issue an additional key for an existing tenant
 python scripts/provision.py issue-key --tenant-id "<TENANT_UUID>" --label "staging"
@@ -307,9 +325,17 @@ python scripts/provision.py issue-key --tenant-id "<TENANT_UUID>" --label "stagi
 # 3. List all registered tenants
 python scripts/provision.py list
 
-# 4. Revoke a compromised key (immediately evicts key from Redis cache)
+# 4. Revoke a compromised key (immediately evicts the key from the Redis cache)
 python scripts/provision.py revoke-key --key-id "<KEY_UUID>"
+
+# 5. Suspend a tenant (every cached key is evicted, so access stops immediately)
+python scripts/provision.py set-tenant-status --tenant-id "<TENANT_UUID>" --status suspended
+
+# 6. Reactivate a tenant
+python scripts/provision.py set-tenant-status --tenant-id "<TENANT_UUID>" --status active
 ```
+
+An empty allowlist means the tenant can use every routable model. Changing a tenant's allowlist takes effect when its cached key entry is refreshed (up to `API_KEY_CACHE_TTL_SECONDS`, 300 seconds by default).
 
 ---
 
@@ -318,7 +344,7 @@ python scripts/provision.py revoke-key --key-id "<KEY_UUID>"
 COALAI maintains high test coverage with fast, self-contained unit tests and database-backed integration suites:
 
 ```bash
-# Run unit tests (116 tests, ~9s, no external dependencies required)
+# Run unit tests (178 tests, ~15s, no external dependencies required)
 pytest tests/unit/ -v --tb=short
 
 # Run integration tests (requires PostgreSQL & Redis)
@@ -336,6 +362,15 @@ pytest tests/integration/ -m integration -v
 | **Phase 3** | **Cost Engine & Ledger Recovery** | ✅ Completed | Real-time token pricing, monthly budget caps, two-phase stream accounting, stale reconciler |
 | **Phase 4** | **Dynamic Routing & API Expansion** | ✅ Completed | `GET /v1/models` catalog, tool & function calling, explainable `routing_reason` |
 | **Phase 5** | **Caching & Production Hardening** | ⏳ In Progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
+| **Phase 6** | **Operator Experience** | ✅ Completed | Built-in web console, immediate tenant suspension, database-backed model allowlists |
+
+### Not yet built
+
+- Row-level security for tenant data isolation
+- Full OpenTelemetry spans and exporter
+- Embeddings endpoint
+- Admin UI for tenant management (the CLI covers this for now)
+- Pricing for Groq models beyond `openai/gpt-oss-120b` and `openai/gpt-oss-20b`
 
 ---
 
