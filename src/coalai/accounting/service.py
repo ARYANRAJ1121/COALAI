@@ -114,7 +114,9 @@ async def check_budget_limit(
     base_filter = [
         AccountingLedger.tenant_id == tenant_id,
         AccountingLedger.created_at >= start_of_month,
-        AccountingLedger.status.in_(["CONFIRMED", "PENDING"]),
+        # Every status that can carry a cost counts toward spend. A cancelled,
+        # failed or timed-out stream may still have been billed upstream.
+        AccountingLedger.status.in_(["CONFIRMED", "PENDING", "CANCELLED", "FAILED", "TIMED_OUT"]),
     ]
     unknown_stmt = select(func.count()).where(
         *base_filter,

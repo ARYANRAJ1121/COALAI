@@ -165,6 +165,9 @@ class OpenRouterProvider:
             "messages": messages,
             "stream": request.stream,
         }
+        if request.stream:
+            # Ask for the final usage chunk so streamed token counts reach the ledger.
+            payload["stream_options"] = {"include_usage": True}
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
         if request.temperature is not None:
@@ -300,7 +303,8 @@ class OpenRouterProvider:
                         except ValueError:
                             continue
 
-                        choice = chunk_data.get("choices", [{}])[0]
+                        # The final usage-only chunk arrives with "choices": [].
+                        choice = (chunk_data.get("choices") or [{}])[0]
                         delta = choice.get("delta", {})
                         chunk_content = delta.get("content") or ""
                         chunk_tool_calls = delta.get("tool_calls")
@@ -318,8 +322,8 @@ class OpenRouterProvider:
                         yield NormalizedChunk(
                             content=chunk_content,
                             finish_reason=finish,
-                            input_tokens=input_tokens if finish else None,
-                            output_tokens=output_tokens if finish else None,
+                            input_tokens=input_tokens if (finish or usage) else None,
+                            output_tokens=output_tokens if (finish or usage) else None,
                             tool_calls=chunk_tool_calls,
                         )
 
