@@ -8,7 +8,7 @@ Failure policy per use case:
   - Exact cache:      fail open (treat as miss)
   - Circuit breaker:  fail open (assume CLOSED)
   - Auth key cache:   fail open (fall back to Postgres)
-  - Budget tracking:  degraded mode (not enforced in Milestone 1)
+  - Budget tracking:  not cached; enforced from the Postgres accounting ledger
 
 Every method catches Redis errors and applies the appropriate policy.
 Callers receive a typed result or a sentinel indicating unavailability —
@@ -91,7 +91,7 @@ async def redis_get(key: str, *, use_case: str) -> str | None:
             _get_client().get(key),
             timeout=settings.redis_timeout_seconds,
         )
-    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError) as exc:
+    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
         from coalai.observability.metrics import record_redis_failure
         record_redis_failure(use_case=use_case, operation="get")
         log.warning("redis_get_failed", use_case=use_case, key=key, error=str(exc))
@@ -144,7 +144,7 @@ async def redis_delete(key: str, *, use_case: str) -> None:
             _get_client().delete(key),
             timeout=settings.redis_timeout_seconds,
         )
-    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError) as exc:
+    except (RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
         from coalai.observability.metrics import record_redis_failure
         record_redis_failure(use_case=use_case, operation="delete")
         log.warning("redis_delete_failed", use_case=use_case, key=key, error=str(exc))
