@@ -218,6 +218,11 @@ class PipelineContext:
     tool_choice: Any | None = None
     routing_reason: str | None = None
 
+    # ── Set by budget check (None = tenant has no monthly budget) ──────────────
+    # Remaining USD the tenant can still spend this month. The fallback router
+    # skips any target whose worst-case cost would exceed this headroom.
+    budget_headroom_usd: float | None = None
+
     # ── Set by Auth module (post-verification only) ───────────────────────────
     tenant_context: TenantContext | None = None
 

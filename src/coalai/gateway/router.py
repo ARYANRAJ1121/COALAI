@@ -374,7 +374,7 @@ async def chat_completions(
             if ctx.result is None and ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(
+                ctx.budget_headroom_usd = await check_budget_limit(
                     ctx.tenant_context.tenant_id,
                     session,
                     candidate_routes=[(target.provider_id, target.model) for target in targets],
@@ -394,7 +394,7 @@ async def chat_completions(
             if ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(
+                ctx.budget_headroom_usd = await check_budget_limit(
                     ctx.tenant_context.tenant_id,
                     session,
                     candidate_routes=[(target.provider_id, target.model) for target in targets],

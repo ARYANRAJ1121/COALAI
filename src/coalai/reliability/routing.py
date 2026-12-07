@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+from coalai.accounting.cost import calculate_cost
 from coalai.config import settings
 from coalai.models.contracts import (
     ExecutionResult,
@@ -31,6 +32,34 @@ from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
 
 log = get_logger(__name__)
+
+# Used when the client sends no max_tokens. Pessimistic on purpose: the budget
+# guard must assume a long answer, not a short one.
+DEFAULT_OUTPUT_TOKEN_ESTIMATE = 4096
+
+
+def _estimate_input_tokens(ctx: PipelineContext) -> int:
+    """Upper-bound token estimate. ~3 characters per token is deliberately pessimistic."""
+    chars = sum(len(str(getattr(m, "content", "") or "")) for m in ctx.messages)
+    return chars // 3 + 1
+
+
+def _fits_budget(ctx: PipelineContext, target: RouteTarget) -> bool:
+    """
+    True when this target's worst-case cost fits in the tenant's remaining monthly headroom.
+    Tenants without a budget (headroom is None) always fit.
+    Unpriced cloud routes do not fit: a budgeted tenant cannot be charged an unknown amount.
+    """
+    headroom = ctx.budget_headroom_usd
+    if headroom is None:
+        return True
+    worst_case = calculate_cost(
+        target.provider_id,
+        target.model,
+        input_tokens=_estimate_input_tokens(ctx),
+        output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
+    )
+    return worst_case is not None and worst_case <= headroom
 
 
 class _TrackedStream:
@@ -133,9 +162,27 @@ class FallbackRouter:
             )
 
         last_error: COALAIError | None = None
+        attempted = False
+        skipped_for_budget = False
 
         for idx, target in enumerate(targets):
             key = target.key
+
+            if not _fits_budget(ctx, target):
+                skipped_for_budget = True
+                log.warning(
+                    "fallback_skipped_budget",
+                    target=key,
+                    headroom_usd=ctx.budget_headroom_usd,
+                    request_id=str(ctx.request_id),
+                )
+                last_error = COALAIError(
+                    COALAIErrorType.BUDGET_EXCEEDED,
+                    f"Target {key} would exceed the remaining monthly budget",
+                    http_status=402,
+                )
+                continue
+            attempted = True
 
             try:
                 async with self.circuit_breaker.guard_async(key) as permitted:
@@ -198,6 +245,10 @@ class FallbackRouter:
                     request_id=str(ctx.request_id),
                 )
 
+        if not attempted and skipped_for_budget and last_error is not None:
+            # Nothing ran because every route would overspend the monthly cap.
+            raise last_error
+
         raise COALAIError(
             COALAIErrorType.ALL_PROVIDERS_FAILED,
             f"All provider targets failed or circuit breakers are OPEN. Last error: {last_error.message if last_error else 'none'}",
@@ -223,9 +274,27 @@ class FallbackRouter:
             )
 
         last_error: COALAIError | None = None
+        attempted = False
+        skipped_for_budget = False
 
         for idx, target in enumerate(targets):
             key = target.key
+
+            if not _fits_budget(ctx, target):
+                skipped_for_budget = True
+                log.warning(
+                    "stream_fallback_skipped_budget",
+                    target=key,
+                    headroom_usd=ctx.budget_headroom_usd,
+                    request_id=str(ctx.request_id),
+                )
+                last_error = COALAIError(
+                    COALAIErrorType.BUDGET_EXCEEDED,
+                    f"Target {key} would exceed the remaining monthly budget",
+                    http_status=402,
+                )
+                continue
+            attempted = True
 
             ticket = await self.circuit_breaker.acquire(key)
             if ticket is None:
@@ -307,6 +376,9 @@ class FallbackRouter:
                     error_type=exc.error_type,
                     remaining_targets=len(targets) - (idx + 1),
                 )
+
+        if not attempted and skipped_for_budget and last_error is not None:
+            raise last_error
 
         raise COALAIError(
             COALAIErrorType.ALL_PROVIDERS_FAILED,
