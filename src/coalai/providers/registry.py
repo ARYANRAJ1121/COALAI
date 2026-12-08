@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from coalai.config import settings
+from coalai.observability.logging import get_logger
 from coalai.providers.base import LLMProvider
+
+log = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,17 @@ class RouteTarget:
     def key(self) -> str:
         """Key used for circuit breaking and metrics."""
         return f"{self.provider_id}:{self.model}"
+
+    @classmethod
+    def from_key(cls, key: str) -> RouteTarget:
+        """
+        Parse a "provider:model" route key. Splits on the first colon only, because
+        model names can contain colons (e.g. "llama3.2:3b"). Provider IDs never do.
+        """
+        provider_id, sep, model = key.partition(":")
+        if not sep or not provider_id or not model:
+            raise ValueError(f"Route key must look like 'provider:model', got {key!r}")
+        return cls(provider_id=provider_id.strip().lower(), model=model.strip())
 
 
 @dataclass
@@ -68,3 +82,28 @@ class ProviderRegistry:
 
         # Default single-target fallback
         return [RouteTarget(provider_id="ollama", model=requested)]
+
+    def resolve_targets_for_tenant(self, model_hint: str | None, route_order: list[str]) -> list[RouteTarget]:
+        """
+        Use the tenant's own route order for default requests; otherwise use the global chain.
+
+        A company's order applies when the client asks for "default" (or no model), so a
+        client that names a specific model still gets exactly that model's route.
+        Entries for providers that are not configured on this gateway are dropped, with a
+        warning, so a company cannot route to a provider that has no key here.
+        """
+        if not route_order or (model_hint and model_hint != "default"):
+            return self.resolve_targets(model_hint)
+
+        targets: list[RouteTarget] = []
+        for key in route_order:
+            try:
+                target = RouteTarget.from_key(key)
+            except ValueError:
+                log.warning("tenant_route_key_invalid", route_key=key)
+                continue
+            if self.get_provider(target.provider_id) is None:
+                log.warning("tenant_route_provider_not_configured", route_key=key)
+                continue
+            targets.append(target)
+        return targets

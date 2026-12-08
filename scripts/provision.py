@@ -65,6 +65,8 @@ async def _run_command(args: argparse.Namespace) -> None:
             await cmd_revoke_key(args.key_id)
         elif args.command == "set-tenant-status":
             await cmd_set_tenant_status(args.tenant_id, args.status)
+        elif args.command == "set-route-order":
+            await cmd_set_route_order(args.tenant_id, args.routes, args.clear)
     finally:
         await close_redis()
         await close_db()
@@ -86,6 +88,54 @@ async def cmd_set_tenant_status(tenant_id_str: str, status: str) -> None:
         print(f"❌  Tenant {tenant_id} not found.", file=sys.stderr)
         sys.exit(1)
     print(f"✅  Tenant {tenant_id} is now {status}. {evicted} cached key(s) evicted.")
+
+
+KNOWN_PROVIDERS = {"ollama", "groq", "openrouter"}
+
+
+async def cmd_set_route_order(tenant_id_str: str, routes: list[str], clear: bool) -> None:
+    """Set a tenant's model order, e.g. --route groq:openai/gpt-oss-120b --route ollama:llama3.2:3b."""
+    try:
+        tenant_id = uuid.UUID(tenant_id_str)
+    except ValueError:
+        print(f"Error: Invalid UUID '{tenant_id_str}'", file=sys.stderr)
+        sys.exit(1)
+
+    from coalai.providers.registry import RouteTarget
+    from coalai.auth.service import set_tenant_route_order
+
+    if clear:
+        route_order: list[str] = []
+    else:
+        if not routes:
+            print("Error: pass at least one --route, or --clear to use the global order.", file=sys.stderr)
+            sys.exit(1)
+        route_order = []
+        for raw in routes:
+            try:
+                target = RouteTarget.from_key(raw)
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                sys.exit(1)
+            if target.provider_id not in KNOWN_PROVIDERS:
+                print(
+                    f"Error: unknown provider '{target.provider_id}'. Known: {', '.join(sorted(KNOWN_PROVIDERS))}",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            route_order.append(target.key)
+
+    async with get_session() as session:
+        evicted = await set_tenant_route_order(tenant_id, route_order, session)
+
+    if evicted is None:
+        print(f"❌  Tenant {tenant_id} not found.", file=sys.stderr)
+        sys.exit(1)
+    if route_order:
+        print(f"✅  Tenant {tenant_id} route order set: {' → '.join(route_order)}")
+    else:
+        print(f"✅  Tenant {tenant_id} now uses the global route order.")
+    print(f"   {evicted} cached key(s) evicted.")
 
 
 async def cmd_create(
@@ -253,6 +303,21 @@ def main() -> None:
     )
     status_p.add_argument("--tenant-id", required=True, help="Tenant UUID")
     status_p.add_argument("--status", required=True, choices=["active", "suspended"])
+
+    # coalai-provision set-route-order
+    route_p = sub.add_parser(
+        "set-route-order",
+        help="Set the order models are tried for this tenant's 'default' requests",
+    )
+    route_p.add_argument("--tenant-id", required=True, help="Tenant UUID")
+    route_p.add_argument(
+        "--route",
+        action="append",
+        default=[],
+        dest="routes",
+        help="provider:model, in priority order (repeatable), e.g. groq:openai/gpt-oss-120b",
+    )
+    route_p.add_argument("--clear", action="store_true", help="Remove the tenant's order")
 
     args = parser.parse_args()
 
