@@ -82,6 +82,9 @@ class TenantContext:
     # Allowlist of model IDs this tenant may request.
     # Empty list = all models permitted.
     enabled_models: list[str]
+    # Company-chosen order of "provider:model" routes for default requests.
+    # Empty list = use the gateway's global fallback chain.
+    route_order: list[str] = field(default_factory=list)
 
 
 # ── Provider-layer types ──────────────────────────────────────────────────────

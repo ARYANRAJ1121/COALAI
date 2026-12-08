@@ -314,7 +314,11 @@ async def chat_completions(
         fallback_router = _get_fallback_router(request)
 
         if registry is not None:
-            targets = registry.resolve_targets(ctx.model_hint)
+            route_order = ctx.tenant_context.route_order if ctx.tenant_context else []
+            if route_order:
+                targets = registry.resolve_targets_for_tenant(ctx.model_hint, route_order)
+            else:
+                targets = registry.resolve_targets(ctx.model_hint)
         else:
             targets = [RouteTarget(provider_id="ollama", model=model)]
 
