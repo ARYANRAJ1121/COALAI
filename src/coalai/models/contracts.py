@@ -82,6 +82,9 @@ class TenantContext:
     # Allowlist of model IDs this tenant may request.
     # Empty list = all models permitted.
     enabled_models: list[str]
+    # Company-chosen order of "provider:model" routes for default requests.
+    # Empty list = use the gateway's global fallback chain.
+    route_order: list[str] = field(default_factory=list)
 
 
 # ── Provider-layer types ──────────────────────────────────────────────────────
@@ -217,6 +220,11 @@ class PipelineContext:
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any | None = None
     routing_reason: str | None = None
+
+    # ── Set by budget check (None = tenant has no monthly budget) ──────────────
+    # Remaining USD the tenant can still spend this month. The fallback router
+    # skips any target whose worst-case cost would exceed this headroom.
+    budget_headroom_usd: float | None = None
 
     # ── Set by Auth module (post-verification only) ───────────────────────────
     tenant_context: TenantContext | None = None
