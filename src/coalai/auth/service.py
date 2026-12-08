@@ -61,6 +61,7 @@ def _tenant_context_to_json(ctx: TenantContext, expires_at: datetime | None = No
                 "monthly_budget_usd": ctx.quotas.monthly_budget_usd,
             },
             "enabled_models": ctx.enabled_models,
+            "route_order": ctx.route_order,
             # Carried so a cache hit enforces key expiry without a DB round trip.
             "expires_at": expires_at.isoformat() if expires_at is not None else None,
         }
@@ -90,6 +91,8 @@ def _tenant_context_from_json(data: str) -> TenantContext:
             monthly_budget_usd=quotas_d.get("monthly_budget_usd"),
         ),
         enabled_models=d["enabled_models"],
+        # Entries cached before route_order existed have no key; treat them as "use global chain".
+        route_order=list(d.get("route_order") or []),
     )
 
 
@@ -159,6 +162,7 @@ async def _load_from_db(
             requests_per_day=api_key.requests_per_day,
         ),
         enabled_models=list(tenant.allowed_models or []),
+        route_order=list(tenant.route_order or []),
     )
     expires_at = api_key.expires_at
     if expires_at is not None and expires_at.tzinfo is None:
@@ -226,6 +230,43 @@ async def set_tenant_status(
         "tenant_status_changed_and_cache_evicted",
         tenant_id=str(tenant_id),
         status=status,
+        keys_evicted=len(key_hashes),
+    )
+    return len(key_hashes)
+
+
+async def set_tenant_route_order(
+    tenant_id: uuid.UUID,
+    route_order: list[str],
+    session: AsyncSession,
+) -> int | None:
+    """
+    Replace a tenant's route order and evict its cached keys, so the new order
+    applies on the next request instead of after the cache TTL.
+
+    Returns the number of keys evicted, or None if the tenant does not exist.
+    """
+    from coalai.cache.redis_client import redis_delete
+
+    tenant = (
+        await session.execute(select(Tenant).where(Tenant.tenant_id == tenant_id))
+    ).scalar_one_or_none()
+    if tenant is None:
+        return None
+
+    key_hashes = (
+        await session.execute(select(ApiKey.key_hash).where(ApiKey.tenant_id == tenant_id))
+    ).scalars().all()
+
+    tenant.route_order = list(route_order)
+    await session.commit()
+
+    for key_hash in key_hashes:
+        await redis_delete(_cache_key(key_hash), use_case="auth_cache_route_order")
+    log.info(
+        "tenant_route_order_changed_and_cache_evicted",
+        tenant_id=str(tenant_id),
+        route_order=route_order,
         keys_evicted=len(key_hashes),
     )
     return len(key_hashes)

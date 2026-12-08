@@ -314,7 +314,11 @@ async def chat_completions(
         fallback_router = _get_fallback_router(request)
 
         if registry is not None:
-            targets = registry.resolve_targets(ctx.model_hint)
+            route_order = ctx.tenant_context.route_order if ctx.tenant_context else []
+            if route_order:
+                targets = registry.resolve_targets_for_tenant(ctx.model_hint, route_order)
+            else:
+                targets = registry.resolve_targets(ctx.model_hint)
         else:
             targets = [RouteTarget(provider_id="ollama", model=model)]
 
@@ -374,7 +378,7 @@ async def chat_completions(
             if ctx.result is None and ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(
+                ctx.budget_headroom_usd = await check_budget_limit(
                     ctx.tenant_context.tenant_id,
                     session,
                     candidate_routes=[(target.provider_id, target.model) for target in targets],
@@ -394,7 +398,7 @@ async def chat_completions(
             if ctx.tenant_context:
                 from coalai.accounting.service import check_budget_limit
 
-                await check_budget_limit(
+                ctx.budget_headroom_usd = await check_budget_limit(
                     ctx.tenant_context.tenant_id,
                     session,
                     candidate_routes=[(target.provider_id, target.model) for target in targets],

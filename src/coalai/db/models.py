@@ -48,6 +48,10 @@ class Tenant(Base):
     allowed_models: Mapped[list[str]] = mapped_column(
         ARRAY(String(255)), nullable=False, server_default="{}", default=list
     )
+    # Ordered "provider:model" route keys. Empty = use the gateway's global chain.
+    route_order: Mapped[list[str]] = mapped_column(
+        ARRAY(String(255)), nullable=False, server_default="{}", default=list
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

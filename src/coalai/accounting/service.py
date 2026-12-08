@@ -68,15 +68,17 @@ async def check_budget_limit(
     session: AsyncSession,
     *,
     candidate_routes: Sequence[tuple[str, str]] = (),
-) -> None:
+) -> float | None:
     """
     Check if tenant has a budget limit and whether cumulative monthly spending exceeds it.
     Raises 402 when the monthly cap is exhausted and 503 when cost enforcement
     cannot be trusted because pricing or ledger data is incomplete.
+
+    Returns the remaining monthly headroom in USD, or None when the tenant has no budget.
     """
     execute_fn = getattr(session, "execute", None)
     if execute_fn is None:
-        return
+        return None
 
     stmt = select(Budget).where(Budget.tenant_id == tenant_id)
     try:
@@ -92,11 +94,11 @@ async def check_budget_limit(
         ) from exc
 
     if not isinstance(budget, Budget):
-        return
+        return None
 
     limit_float = float(budget.limit_usd)
     if limit_float <= 0.0:
-        return
+        return None
 
     # A configured cap must not silently treat an unpriced route as free.
     for provider, model in candidate_routes:
@@ -168,6 +170,8 @@ async def check_budget_limit(
             f"Monthly budget of ${float(budget.limit_usd):.2f} exceeded (current spend: ${current_spend:.2f})",
             http_status=402,
         )
+
+    return max(0.0, float(budget.limit_usd) - current_spend)
 
 
 
