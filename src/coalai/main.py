@@ -31,6 +31,7 @@ from coalai.gateway.router import router
 from coalai.gateway.schemas import ErrorDetail, ErrorResponse
 from coalai.models.errors import COALAIError
 from coalai.observability.logging import configure_logging, get_logger
+from coalai.providers.anthropic import AnthropicProvider
 from coalai.providers.groq import GroqProvider
 from coalai.providers.ollama import OllamaProvider
 from coalai.providers.openrouter import OpenRouterProvider
@@ -153,6 +154,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         provider_registry.register_provider(openrouter)
         log.info("openrouter_provider_registered", default_model=settings.openrouter_default_model)
 
+    # ── Anthropic (Claude): opt-in, NOT in the global fallback chain ───────────
+    # Companies pick it through their own route order (set-route-order), so it is
+    # registered here but not added to the default chain.
+    anthropic: AnthropicProvider | None = None
+    if settings.anthropic_enabled and settings.anthropic_api_key:
+        anthropic = AnthropicProvider(
+            api_key=settings.anthropic_api_key,
+            base_url=settings.anthropic_base_url,
+            default_model=settings.anthropic_default_model,
+        )
+        provider_registry.register_provider(anthropic)
+        provider_registry.register_route(
+            settings.anthropic_default_model,
+            [RouteTarget(provider_id="anthropic", model=settings.anthropic_default_model)],
+        )
+        log.info("anthropic_provider_registered", default_model=settings.anthropic_default_model)
+
     # ── Build default fallback route chains ────────────────────────────────────
     # Route "default" and common model aliases through the full failover chain.
     # Primary: Ollama (local) → Fallback: Groq → Emergency: OpenRouter
@@ -189,6 +207,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         active_providers.append("groq")
     if openrouter is not None:
         active_providers.append("openrouter")
+    if anthropic is not None:
+        active_providers.append("anthropic")
 
     log.info(
         "coalai_started",
@@ -235,6 +255,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 closers.append(groq.close)
             if openrouter is not None:
                 closers.append(openrouter.close)
+            if anthropic is not None:
+                closers.append(anthropic.close)
             closers.extend([close_db, close_redis])
             for close_resource in closers:
                 try:

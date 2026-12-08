@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     groq_default_model: str = "llama-3.1-8b-instant"
     groq_enabled: bool = False
 
+    # ── Anthropic (Claude). Off unless a key is set and anthropic_enabled is true. ──
+    anthropic_api_key: str = ""
+    anthropic_base_url: str = "https://api.anthropic.com"
+    anthropic_default_model: str = "claude-sonnet-5-5"
+    anthropic_enabled: bool = False
+
     # ── OpenRouter (free model aggregator) ────────────────────────────────────
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai"
