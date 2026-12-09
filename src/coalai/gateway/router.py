@@ -79,6 +79,48 @@ router = APIRouter()
 _BEARER_PREFIX = "Bearer "
 
 
+def _filter_targets_by_allowlist(
+    targets: list[RouteTarget], ctx: PipelineContext
+) -> list[RouteTarget]:
+    """
+    Drop route targets whose model is not on the tenant's enabled_models list.
+
+    The allowlist is checked against the requested model, but route targets
+    (global chain or per-tenant route_order) can name other models, so each
+    target must be checked too. With no allowlist, every target is kept.
+    """
+    tenant = ctx.tenant_context
+    allowed = tenant.enabled_models if tenant else []
+    if not allowed:
+        return targets
+
+    is_default_alias = ctx.model_hint in (None, "default")
+    permitted: list[RouteTarget] = []
+    for target in targets:
+        is_default_target = (
+            is_default_alias
+            and "default" in allowed
+            and target.model == settings.ollama_default_model
+        )
+        if target.model in allowed or is_default_target:
+            permitted.append(target)
+
+    dropped = len(targets) - len(permitted)
+    if dropped:
+        log.info(
+            "route_targets_filtered_by_allowlist",
+            tenant_id=str(ctx.tenant_id),
+            dropped=dropped,
+        )
+    if not permitted:
+        raise COALAIError(
+            COALAIErrorType.MODEL_ACCESS_DENIED,
+            "No configured route for this request is permitted by this tenant's allowed models list",
+            http_status=403,
+        )
+    return permitted
+
+
 def _extract_bearer_token(request: Request) -> str:
     """Extract bearer token from Authorization header. Raises COALAIError on failure."""
     auth_header = request.headers.get("Authorization", "")
@@ -321,6 +363,8 @@ async def chat_completions(
                 targets = registry.resolve_targets(ctx.model_hint)
         else:
             targets = [RouteTarget(provider_id="ollama", model=model)]
+
+        targets = _filter_targets_by_allowlist(targets, ctx)
 
         provider = _get_provider(request)
         retry_policy = _get_retry_policy(request)
