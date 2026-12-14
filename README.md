@@ -2,72 +2,114 @@
 
 # COALAI
 
-**Cost-Optimized AI Infrastructure — A Production-Grade Gateway for LLM Applications**
+### Cost-Optimized AI Infrastructure
 
-Route OpenAI-compatible chat requests through local or hosted models with multi-tenant governance, quotas, circuit-broken failovers, tool calling, and durable usage accounting.
+**One OpenAI-compatible endpoint in front of every model, with the controls a team needs: budgets, allowlists, failover, and an audit trail.**
+
+[**Live site**](https://coalai-site.vercel.app) &nbsp;·&nbsp; [**Live demo**](https://coalai-site.vercel.app/#live) &nbsp;·&nbsp; [**Quickstart**](#quickstart) &nbsp;·&nbsp; [**API reference**](#api-reference) &nbsp;·&nbsp; [**Deploy**](docs/deploy-render-vercel.md)
 
 [![CI](https://github.com/ARYANRAJ1121/COALAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ARYANRAJ1121/COALAI/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688)
+![OpenAI compatible](https://img.shields.io/badge/API-OpenAI--compatible-151A17)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
+
+<br>
+
+COALAI sits between your applications and your LLM providers. Your apps keep using the OpenAI client they already have. COALAI decides which model answers, stops a request that would break a tenant's budget, falls back when a provider fails, and records every request with its cost.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://your-gateway.example.com/v1", api_key="coal_sk_...")
+reply = client.chat.completions.create(
+    model="default",
+    messages=[{"role": "user", "content": "Explain circuit breakers in one paragraph."}],
+)
+print(reply.choices[0].message.content)
+```
+
+---
+
+## At a glance
+
+| | |
+|---|---|
+| **Drop-in API** | `/v1/chat/completions` (buffered and streaming) and `/v1/models`, with tool calling |
+| **Cost control** | Monthly budget per tenant, a `402` when it is used up, and a per-request check so a fallback cannot overshoot the remaining budget |
+| **Reliability** | Ordered provider chain with circuit breakers: Ollama, then Groq, then OpenRouter |
+| **Governance** | Per-tenant keys, rate limits per minute and per day, model allowlists that also limit routing, instant key revocation and tenant suspension |
+| **Per-company routing** | Each tenant can set its own provider order, including Anthropic (Claude) |
+| **Accountability** | Two-phase usage ledger in Postgres, with a reconciler for requests that never finished |
+| **Operations** | Prometheus `/metrics`, `/health`, `/ready`, structured JSON logs, W3C trace propagation |
+
+---
+
+## Live demo
+
+The website is deployed on **Vercel** and talks to a gateway deployed on **Render**.
+
+- **Site:** https://coalai-site.vercel.app
+- The **Live demo** section sends a message through the real gateway. The request is authenticated, rate limited, routed, and logged like any other.
+- The demo uses a public key with tight limits: 20 requests a minute, 200 a day, and only two models allowed.
+
+The hosted gateway runs on free plans, so expect two things: the first request after 15 idle minutes can take up to a minute while the service wakes up, and the free Postgres database is deleted 30 days after creation. Ollama cannot run on Render, so the hosted gateway answers through Groq. See [Deploying to Render and Vercel](docs/deploy-render-vercel.md).
 
 ---
 
 ## Why COALAI?
 
-Every production AI application inevitably confronts provider outages, rate limits, spiraling costs, tenant isolation needs, and opaque usage tracking. COALAI sits between client applications and LLMs as an intelligent, cost-aware reverse proxy that consolidates these operational concerns:
+Every production AI application runs into provider outages, rate limits, rising costs, tenant isolation, and opaque usage. COALAI consolidates those concerns in one reverse proxy.
 
-- **OpenAI-Compatible Endpoints** — Native drop-in support for `/v1/chat/completions` (buffered & streaming SSE) and `/v1/models`.
-- **Local-First Zero-Cost Execution** — Ollama runs models locally at strictly **$0.00**; development and tests run without paid API keys.
-- **Resilient Multi-Provider Fallback** — Automatic, circuit-breaker-protected failover across an ordered tier chain: **Ollama (local)** &rarr; **Groq (cloud)** &rarr; **OpenRouter (cloud emergency)**.
-- **Function & Tool Calling** — End-to-end support for OpenAI tool definitions (`tools`, `tool_choice`, `tool_calls`) across all adapters.
-- **Explainable Routing** — Every response includes `coalai.routing_reason` (`primary_target`, `fallback_groq:...`, etc.) for transparent routing rationale.
-- **Multi-Tenant Governance** — Dual-window rate limits (RPM & RPD), database-backed model allowlists, and instant API key revocation and tenant suspension, both evicted from the Redis cache immediately.
-- **Built-in Web Console** — A dependency-free chat UI at `/console` with streaming replies, model picker, token and routing details, and a strict Content-Security-Policy.
-- **Monthly Budget Enforcement** — Tenant spending limits enforced at request ingress with `402 Payment Required` rejection when limits are exceeded.
-- **Idempotency Protection** — Pass `coalai_idempotency_key` to avoid duplicate model executions. Successful buffered responses up to 256 KiB replay for 24 hours when retried with the same key and payload; reusing a key with a different payload returns 409. Streaming and larger responses are deduplicated but are not replayable.
-- **Exact Response Cache** — Deterministic, non-streaming requests (`temperature=0` or a supplied `seed`) can be served from a tenant-scoped Redis cache. Cache hits incur no estimated provider cost; caching fails open if Redis is unavailable.
-- **Production Request Controls** — Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP/SSE draining on shutdown.
-- **Durable Two-Phase Accounting** — Guaranteed usage auditing: non-streaming requests persist before returning; streaming requests insert a `PENDING` record before the first SSE chunk and finalize as `CONFIRMED`, `CANCELLED`, or `FAILED`.
-- **Observability** — Built-in Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
+- **OpenAI-compatible endpoints.** Native drop-in support for `/v1/chat/completions` (buffered and streaming SSE) and `/v1/models`.
+- **Local-first execution.** Ollama runs models locally at $0.00. Development and tests need no paid API keys.
+- **Resilient multi-provider fallback.** Circuit-breaker-protected failover across an ordered chain: **Ollama (local)**, then **Groq (cloud)**, then **OpenRouter (cloud emergency)**.
+- **Per-company route order.** A tenant can override the global chain with its own order of `provider:model` targets, set with the provisioning CLI.
+- **Anthropic (Claude) adapter.** Opt-in and not part of the global chain. Companies reach it through their own route order. It is tested with mocks only so far.
+- **Function and tool calling.** Support for OpenAI tool definitions (`tools`, `tool_choice`, `tool_calls`) across the adapters.
+- **Explainable routing.** Every response includes `coalai.routing_reason` (`primary_target`, `fallback_groq:...`, and so on).
+- **Multi-tenant governance.** Dual-window rate limits (RPM and RPD), database-backed model allowlists that apply to the models a request can be routed to, and instant API key revocation and tenant suspension, both evicted from the Redis cache immediately.
+- **Monthly budget enforcement.** Tenant spending limits are enforced at ingress with `402 Payment Required`. A per-request check caps what a fallback may spend against the remaining budget.
+- **Idempotency protection.** Pass `coalai_idempotency_key` to avoid duplicate executions. Successful buffered responses up to 256 KiB replay for 24 hours when retried with the same key and payload. Reusing a key with a different payload returns 409. Streaming and larger responses are deduplicated but not replayable.
+- **Exact response cache.** Deterministic, non-streaming requests (`temperature=0` or a supplied `seed`) can be served from a tenant-scoped Redis cache. Cache hits incur no estimated provider cost, and caching fails open if Redis is unavailable.
+- **Built-in web console.** A dependency-free chat UI at `/console` with streaming replies, a model picker, token and routing details, and a strict Content-Security-Policy.
+- **Production request controls.** Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP and SSE draining on shutdown.
+- **Credential hygiene.** Provider keys are trimmed on load, and credentials are redacted from error text returned to callers.
+- **Durable two-phase accounting.** Non-streaming requests persist before returning. Streaming requests insert a `PENDING` record before the first SSE chunk and finalize as `CONFIRMED`, `CANCELLED`, or `FAILED`.
+- **Observability.** Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
 
 ---
 
-## Architecture Overview
+## How a request flows
 
 ```text
- Client Apps / Agents (OpenAI SDK / HTTP)
-                     │
-                     ▼
-         ┌───────────────────────┐
-         │     COALAI GATEWAY    │
-         └───────────┬───────────┘
-                     │
-   ┌─────────────────┼─────────────────┐
-   ▼                 ▼                 ▼
-Stage 1: Auth    Stage 2: Budget   Stage 3: Quotas & Idempotency
-(API Key / Redis) (Monthly Cap)     (RPM / RPD / In-flight check)
-   │
-   ▼
-Stage 4: Policy & Model Validation
-(Allowlist check / ModelRegistry)
-   │
-   ▼
-Stage 5: Circuit-Broken Fallback Router
-   │
-   ├── Tier 1: Ollama (Local default, $0.00)
-   ├── Tier 2: Groq (Cloud high-throughput fallback)
-   └── Tier 3: OpenRouter (Cloud emergency fallback)
-   │
-   ▼
-Stage 6: Two-Phase Accounting & Recovery
-(PostgreSQL Ledger / Cost Engine / Stale Reconciliation)
-   │
-   ▼
- Client Response (OpenAI Payload + `coalai` Metadata Extension)
+ Client apps and agents (OpenAI SDK or plain HTTP)
+                      │
+                      ▼
+          ┌───────────────────────┐
+          │    COALAI GATEWAY     │
+          └───────────┬───────────┘
+                      │
+   1  Authenticate        API key lookup, Redis-cached, instantly revocable
+   2  Rate limit          requests per minute and per day, fails closed
+   3  Idempotency         duplicate and replay protection
+   4  Model policy        tenant allowlist, model registry
+   5  Exact cache         deterministic requests only, fails open
+   6  Budget              monthly cap, 402 when used up
+   7  Route               tenant route order or the global chain, with circuit breakers
+        ├── Ollama        local, $0.00
+        ├── Groq          cloud fallback
+        ├── OpenRouter    cloud emergency fallback
+        └── Anthropic     opt-in, through a tenant's route order
+   8  Ledger              two-phase usage record, cost engine, stale-request reconciler
+                      │
+                      ▼
+ OpenAI-shaped response plus a `coalai` metadata block
 ```
+
+A deeper walkthrough is in [docs/high-level-design.md](docs/high-level-design.md).
 
 ---
 
@@ -243,9 +285,9 @@ curl http://localhost:8000/v1/models \
 
 ### 3. Health & Observability
 
-- `GET /health` — Liveness probe (HTTP 200 when service is running).
-- `GET /ready` — Readiness probe (checks PostgreSQL pool and Redis connectivity).
-- `GET /metrics` — Prometheus metrics (request counters, latencies, token consumption, fallback events).
+- `GET /health`: Liveness probe (HTTP 200 when service is running).
+- `GET /ready`: Readiness probe (checks PostgreSQL pool and Redis connectivity).
+- `GET /metrics`: Prometheus metrics (request counters, latencies, token consumption, fallback events).
 
 ---
 
@@ -333,6 +375,13 @@ python scripts/provision.py set-tenant-status --tenant-id "<TENANT_UUID>" --stat
 
 # 6. Reactivate a tenant
 python scripts/provision.py set-tenant-status --tenant-id "<TENANT_UUID>" --status active
+
+# 7. Set a company's own model order for 'default' requests (repeat --route, highest priority first)
+python scripts/provision.py set-route-order --tenant-id "<TENANT_UUID>" \
+  --route groq:openai/gpt-oss-120b --route ollama:llama3.2:3b
+
+# 8. Go back to the global order
+python scripts/provision.py set-route-order --tenant-id "<TENANT_UUID>" --clear
 ```
 
 An empty allowlist means the tenant can use every routable model. Changing a tenant's allowlist takes effect when its cached key entry is refreshed (up to `API_KEY_CACHE_TTL_SECONDS`, 300 seconds by default).
@@ -344,7 +393,7 @@ An empty allowlist means the tenant can use every routable model. Changing a ten
 COALAI maintains high test coverage with fast, self-contained unit tests and database-backed integration suites:
 
 ```bash
-# Run unit tests (178 tests, ~15s, no external dependencies required)
+# Run unit tests (227 tests, about 30s, no external dependencies required)
 pytest tests/unit/ -v --tb=short
 
 # Run integration tests (requires PostgreSQL & Redis)
@@ -363,6 +412,7 @@ pytest tests/integration/ -m integration -v
 | **Phase 4** | **Dynamic Routing & API Expansion** | ✅ Completed | `GET /v1/models` catalog, tool & function calling, explainable `routing_reason` |
 | **Phase 5** | **Caching & Production Hardening** | ⏳ In Progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
 | **Phase 6** | **Operator Experience** | ✅ Completed | Built-in web console, immediate tenant suspension, database-backed model allowlists |
+| **Phase 7** | **Routing and Hosted Deployment** | ✅ Completed | Per-company route order, per-request budget guard, allowlist applied to routing, Anthropic adapter (mock-tested), Render and Vercel deployment with a live demo |
 
 ### Not yet built
 
@@ -371,6 +421,11 @@ pytest tests/integration/ -m integration -v
 - Embeddings endpoint
 - Admin UI for tenant management (the CLI covers this for now)
 - Pricing for Groq models beyond `openai/gpt-oss-120b` and `openai/gpt-oss-20b`
+- Budget reservation: two concurrent requests can both pass the monthly budget check today
+- Claude pricing: a tenant with a monthly budget is refused on Claude routes until rates are configured
+- Live testing of the Anthropic adapter (it passes mock tests only)
+- An Anthropic-format endpoint so tools such as Claude Code can connect through COALAI
+- An OpenAI adapter
 
 ---
 

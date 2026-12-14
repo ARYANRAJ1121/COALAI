@@ -7,7 +7,7 @@ Two parts, deployed separately:
 | Website | Vercel | The static landing page in `site/` |
 | Gateway | Render | The FastAPI app, Postgres, and a Redis-compatible Key Value store, described by `render.yaml` |
 
-Neither deployment has been run yet. `render.yaml` has not been validated by Render, so the first deploy may need a small fix.
+Both are deployed. The first Render deploy needed a start-script fix, and the Groq default model had to change after Groq retired `llama-3.1-8b-instant`. The site is at https://coalai-site.vercel.app and talks to the gateway through the Live demo section. Browser calls are allowed only from that origin, through `CORS_ALLOWED_ORIGINS` in `render.yaml`.
 
 ## What the free plan means for the gateway
 
