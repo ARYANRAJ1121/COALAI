@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>COALAI | Cost-Optimized AI Infrastructure</title>
+<meta name="description" content="COALAI is a self-hosted gateway for LLM APIs: per-tenant keys, monthly budgets, model allowlists, provider fallback, and cost tracking." />
+<style>
+  :root {
+    --page: #E8E3D8;
+    --sand: #CFC8B8;
+    --surface: #F6F3EC;
+    --ink: #151A17;
+    --ink-2: #444B45;
+    --muted: #7C8077;
+    --window: #17201B;
+    --accent: #B8935A;
+    --accent-ink: #7A5C2C;
+    --accent-2: #D9BC8A;
+    --sage: #8FA58A;
+    --glass: rgba(255,255,255,.42);
+    --glass-strong: rgba(255,255,255,.62);
+    --glass-line: rgba(255,255,255,.7);
+    --hair: rgba(20,17,15,.1);
+    --serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --ease: cubic-bezier(.2,.7,.1,1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body { background: var(--page); color: var(--ink); font-family: var(--sans); line-height: 1.6; overflow-x: hidden; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; position: relative; z-index: 2; }
+  h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -.025em; }
+  h2 { font-size: clamp(36px, 5vw, 62px); line-height: 1.04; margin: 16px 0 18px; }
+  h3 { font-weight: 600; letter-spacing: -.01em; }
+  em.it { font-style: normal; color: var(--accent-ink); }
+  .eyebrow { display: inline-flex; align-items: center; gap: 10px; color: var(--accent-ink); font-size: 12px; letter-spacing: .2em; text-transform: uppercase; font-weight: 600; }
+  .eyebrow::before { content: ""; width: 26px; height: 1px; background: var(--accent-ink); }
+  .sub { color: var(--ink-2); max-width: 600px; font-size: 18px; }
+
+  /* ----- moving colour behind the glass ----- */
+  .blobs { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .5; will-change: transform; }
+  .b1 { width: 620px; height: 620px; background: #CDBE9F; left: -140px; top: -120px; animation: drift1 22s ease-in-out infinite; }
+  .b2 { width: 520px; height: 520px; background: #FBF8F1; right: -120px; top: 18%; animation: drift2 26s ease-in-out infinite; opacity: .95; }
+  .b3 { width: 460px; height: 460px; background: #8FA58A; left: 30%; bottom: -160px; animation: drift3 30s ease-in-out infinite; opacity: .35; }
+  .b4 { width: 380px; height: 380px; background: #B8935A; right: 12%; bottom: 10%; animation: drift1 34s ease-in-out infinite reverse; opacity: .22; }
+  @keyframes drift1 { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(120px,80px) scale(1.15); } }
+  @keyframes drift2 { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(-140px,60px) scale(.9); } }
+  @keyframes drift3 { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(100px,-90px) scale(1.2); } }
+  .grain { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: .06; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  .spot { position: fixed; width: 520px; height: 520px; border-radius: 50%; pointer-events: none; z-index: 1; transform: translate(-50%,-50%);
+    background: radial-gradient(circle, rgba(255,255,255,.55), transparent 62%); left: var(--mx, 50%); top: var(--my, 30%); mix-blend-mode: soft-light; }
+
+  /* ----- glass ----- */
+  .glass {
+    background: var(--glass); backdrop-filter: blur(22px) saturate(150%); -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid var(--glass-line); border-radius: 24px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 30px 60px -30px rgba(90,60,35,.35);
+    position: relative; overflow: hidden;
+  }
+  .glass::before { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: radial-gradient(420px circle at var(--gx,50%) var(--gy,-20%), rgba(255,255,255,.7), transparent 45%); opacity: .0; transition: opacity .4s; }
+  .glass:hover::before { opacity: 1; }
+
+  /* ----- nav ----- */
+  nav { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 70; width: min(1060px, calc(100% - 28px)); }
+  .bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px 10px 24px; border-radius: 999px;
+    background: var(--glass-strong); backdrop-filter: blur(20px) saturate(160%); border: 1px solid var(--glass-line);
+    box-shadow: 0 10px 40px -16px rgba(90,60,35,.4); transition: box-shadow .4s; }
+  .logo { font-family: var(--serif); font-size: 22px; letter-spacing: .02em; }
+  .logo b { color: var(--accent-ink); font-weight: 400; }
+  .links { display: flex; align-items: center; gap: 24px; }
+  .links a { color: var(--ink-2); font-size: 14px; transition: color .3s; }
+  .links a:hover { color: var(--ink); }
+  .links a.btn-dark, .links a.btn-dark:hover { color: var(--surface); }
+
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 16px 28px; border-radius: 999px; font-weight: 600; font-size: 15px;
+    border: 1px solid transparent; cursor: pointer; font-family: inherit; transition: transform .35s var(--ease), box-shadow .4s, background .3s; will-change: transform; }
+  .btn-dark { background: var(--ink); color: var(--surface); }
+  .btn-dark:hover { box-shadow: 0 18px 40px -14px rgba(20,17,15,.7); }
+  .btn-accent { background: var(--accent); color: var(--ink); }
+  .btn-accent:hover { box-shadow: 0 18px 44px -12px rgba(184,147,90,.7); }
+  .btn-glass { background: var(--glass); border-color: var(--glass-line); backdrop-filter: blur(14px); color: var(--ink); }
+  .btn-glass:hover { background: var(--glass-strong); }
+  .nav-cta { padding: 11px 20px; }
+
+  /* ----- hero ----- */
+  .hero { position: relative; min-height: 100vh; padding: 150px 0 80px; perspective: 1600px; }
+  .hero-head { text-align: center; max-width: 920px; margin: 0 auto; }
+  .hero h1 { font-size: clamp(48px, 7.4vw, 104px); line-height: .98; margin: 24px 0 24px; }
+  .word { display: inline-block; opacity: 0; transform: translateY(60px) rotateX(-40deg); filter: blur(10px); transform-origin: 50% 100%;
+    transition: opacity 1s var(--ease), transform 1s var(--ease), filter 1s var(--ease); }
+  .word.in { opacity: 1; transform: none; filter: none; }
+  .hero .lead { font-size: clamp(17px, 1.5vw, 20px); color: var(--ink-2); max-width: 640px; margin: 0 auto; opacity: 0; transform: translateY(20px); transition: all 1s .9s var(--ease); }
+  .hero .cta { margin-top: 34px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; opacity: 0; transform: translateY(20px); transition: all 1s 1.2s var(--ease); }
+  .in-hero .lead, .in-hero .cta { opacity: 1; transform: none; }
+
+  .stage { position: relative; margin-top: 70px; transform-style: preserve-3d; transition: transform .25s var(--ease); }
+  .halo { position: absolute; left: 50%; top: 52%; width: 70%; height: 70%; transform: translate(-50%,-50%); border-radius: 50%;
+    background: radial-gradient(circle, rgba(184,147,90,.5), rgba(217,188,138,.2) 50%, transparent 70%); filter: blur(40px); z-index: 0; animation: pulse 6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .75; transform: translate(-50%,-50%) scale(1); } 50% { opacity: 1; transform: translate(-50%,-50%) scale(1.1); } }
+
+  /* dark glass product window */
+  .win { position: relative; z-index: 2; border-radius: 22px; color: #ECE9DF; overflow: hidden;
+    background: linear-gradient(160deg, rgba(30,42,36,.92), rgba(16,24,20,.95)); backdrop-filter: blur(24px);
+    border: 1px solid rgba(255,255,255,.14); box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 60px 120px -40px rgba(20,10,5,.7); }
+  .win-top { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .dots { display: flex; gap: 7px; } .dots i { width: 11px; height: 11px; border-radius: 50%; background: #4A5A50; } .dots i:nth-child(3) { background: var(--accent); }
+  .search { flex: 1; max-width: 360px; padding: 7px 14px; border-radius: 999px; background: rgba(255,255,255,.06); color: #8E9A90; font-size: 13px; }
+  .sim { margin-left: auto; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #D9BC8A; border: 1px dashed rgba(217,188,138,.5); padding: 4px 10px; border-radius: 999px; }
+  .win-body { display: grid; grid-template-columns: 64px 1fr; min-height: 440px; }
+  .side { border-right: 1px solid rgba(255,255,255,.08); padding: 18px 0; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .side span { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-size: 13px; color: #8E9A90; background: rgba(255,255,255,.04); transition: background .3s, color .3s; }
+  .side span.on { background: var(--accent); color: var(--ink); box-shadow: 0 8px 24px -8px var(--accent); }
+  .main { padding: 22px; display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
+  .tile { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07); border-radius: 16px; padding: 16px 18px; }
+  .tile h6 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #8E9A90; font-weight: 600; margin-bottom: 8px; }
+  .kpi { grid-column: span 3; }
+  .kpi .v { font-family: var(--serif); font-size: 32px; line-height: 1.1; }
+  .kpi .d { font-size: 12px; color: #9fbf98; margin-top: 4px; }
+  .ringbox { grid-column: span 4; display: flex; align-items: center; gap: 18px; }
+  .ring-svg { width: 118px; height: 118px; flex: none; }
+  .ring-bg { stroke: rgba(255,255,255,.1); } .ring-fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 2.2s var(--ease); filter: drop-shadow(0 0 8px rgba(184,147,90,.7)); }
+  .ringbox .v { font-family: var(--serif); font-size: 30px; } .ringbox small { color: #8E9A90; font-size: 12px; display: block; }
+  .chart { grid-column: span 8; } .chart svg { width: 100%; height: 118px; display: block; }
+  .chart path.line { fill: none; stroke: var(--accent-2); stroke-width: 2.2; stroke-dasharray: 700; stroke-dashoffset: 700; transition: stroke-dashoffset 2.6s var(--ease); }
+  .chart path.area { fill: url(#ga); opacity: 0; transition: opacity 1.6s 1s; }
+  .log { grid-column: span 12; padding: 0; overflow: hidden; }
+  .log h6 { padding: 14px 18px 0; }
+  .rows { height: 150px; overflow: hidden; position: relative; }
+  .row { display: grid; grid-template-columns: 1.2fr 1.4fr 1fr .8fr .8fr; gap: 10px; padding: 9px 18px; font-size: 13px; border-top: 1px solid rgba(255,255,255,.05); animation: rowin .6s var(--ease); }
+  .row span:last-child { text-align: right; color: #D9BC8A; }
+  .row .ok { color: #9fbf98; } .row .fb { color: #F5C26B; }
+  @keyframes rowin { from { opacity: 0; transform: translateY(-14px); background: rgba(184,147,90,.18); } to { opacity: 1; transform: none; background: transparent; } }
+
+  .floaty { position: absolute; z-index: 3; padding: 14px 18px; border-radius: 18px; animation: bob 7s ease-in-out infinite; background: rgba(246,243,236,.86); }
+  .floaty b { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-ink); }
+  .floaty span { font-weight: 600; font-size: 15px; }
+  .floaty small { display: block; color: var(--muted); font-size: 12px; }
+  .f1 { left: -24px; top: 90px; transform: translateZ(80px) rotateY(10deg); }
+  .f2 { right: -28px; top: 180px; transform: translateZ(110px) rotateY(-12deg); animation-delay: -2.5s; }
+  .f3 { left: 6%; bottom: -34px; transform: translateZ(60px); animation-delay: -4.5s; }
+  @keyframes bob { 0%,100% { translate: 0 0; } 50% { translate: 0 -14px; } }
+
+  /* strip */
+  .strip { position: relative; z-index: 2; overflow: hidden; border-block: 1px solid var(--hair); background: rgba(255,255,255,.3); backdrop-filter: blur(10px); }
+  .track { display: flex; width: max-content; padding: 24px 0; animation: slide 32s linear infinite; }
+  .track span { font-family: var(--serif); font-size: 26px; color: var(--ink-2); white-space: nowrap; margin-right: 70px; }
+  .track span i { color: var(--accent); font-style: normal; margin-right: 70px; }
+  @keyframes slide { to { transform: translateX(-50%); } }
+
+  section { position: relative; padding: 140px 0; z-index: 2; }
+  .reveal { opacity: 0; transform: translateY(60px) rotateX(8deg); transition: opacity 1.1s var(--ease), transform 1.1s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .stat { padding: 46px 30px; border-right: 1px solid var(--hair); }
+  .stat:last-child { border-right: none; }
+  .stat .num { font-family: var(--serif); font-size: clamp(48px, 5.4vw, 74px); line-height: 1; }
+  .stat .num em { font-style: normal; color: var(--accent-ink); }
+  .stat p { color: var(--ink-2); margin-top: 10px; font-size: 14px; }
+
+  /* 3D layers */
+  .layers-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: center; margin-top: 30px; }
+  .layers { position: relative; height: 480px; perspective: 1300px; }
+  .layer { position: absolute; left: 50%; width: 430px; height: 112px; margin-left: -215px; padding: 0 28px; display: flex; flex-direction: column; justify-content: center;
+    cursor: pointer; transform-style: preserve-3d; transition: border-color .4s, background .4s; border-radius: 20px; }
+  .layer:hover, .layer.active { background: rgba(255,255,255,.8); border-color: var(--accent); }
+  .layer b { color: var(--accent-ink); font-size: 11px; letter-spacing: .18em; text-transform: uppercase; }
+  .layer span { font-family: var(--serif); font-size: 24px; margin-top: 2px; }
+  .layer small { color: var(--muted); font-size: 13px; }
+  .l1 { top: 20px; } .l2 { top: 180px; } .l3 { top: 340px; }
+  .panel h3 { font-family: var(--serif); font-weight: 400; font-size: 34px; margin: 12px 0 14px; }
+  .panel .tag { color: var(--accent-ink); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; }
+  .panel p { color: var(--ink-2); font-size: 17px; max-width: 470px; }
+  .fade { transition: opacity .35s, transform .35s var(--ease); } .fade.out { opacity: 0; transform: translateY(10px); }
+
+  /* feature glass cards with tilt */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 64px; }
+  .tilt { transform-style: preserve-3d; transition: transform .25s var(--ease); will-change: transform; }
+  .card { padding: 34px; height: 100%; }
+  .ico { width: 48px; height: 48px; border-radius: 15px; display: grid; place-items: center; background: var(--ink); color: var(--surface); font-weight: 600; margin-bottom: 24px; font-family: var(--serif); font-size: 20px; }
+  .card h3 { font-size: 21px; margin-bottom: 10px; }
+  .card p { color: var(--ink-2); font-size: 15px; }
+
+  /* product tour */
+  .tour { display: grid; grid-template-columns: 340px 1fr; gap: 34px; margin-top: 60px; align-items: stretch; }
+  .tabs-v { display: grid; gap: 12px; align-content: start; }
+  .tbtn { text-align: left; padding: 22px 24px; border-radius: 20px; cursor: pointer; font-family: inherit; color: var(--ink); background: var(--glass); border: 1px solid var(--glass-line); backdrop-filter: blur(14px); transition: transform .4s var(--ease), background .3s, border-color .3s; }
+  .tbtn:hover { transform: translateX(6px); }
+  .tbtn.on { background: var(--ink); color: var(--surface); border-color: var(--ink); transform: translateX(10px); }
+  .tbtn b { display: block; font-size: 17px; } .tbtn small { display: block; margin-top: 4px; font-size: 13px; opacity: .72; }
+  .tour .win { min-height: 420px; } .tour-body { padding: 26px; min-height: 380px; }
+  .tour-body h4 { font-family: var(--serif); font-weight: 400; font-size: 26px; margin-bottom: 6px; }
+  .tour-body p { color: #B4BEB6; font-size: 14px; margin-bottom: 18px; max-width: 520px; }
+  .bar-row { display: grid; grid-template-columns: 120px 1fr 70px; gap: 14px; align-items: center; margin: 14px 0; font-size: 14px; }
+  .meter { height: 8px; border-radius: 8px; background: rgba(255,255,255,.1); overflow: hidden; } .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #D9BC8A, var(--accent)); border-radius: 8px; transition: width 1.4s var(--ease); }
+  .route { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0; }
+  .chip { padding: 12px 18px; border-radius: 14px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); font-size: 14px; }
+  .chip.first { border-color: var(--accent); box-shadow: 0 0 24px -6px var(--accent); }
+  .arrow-s { color: var(--accent); }
+  .ledger { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ledger td, .ledger th { padding: 10px 8px; text-align: left; border-top: 1px solid rgba(255,255,255,.07); }
+  .ledger th { color: #8E9A90; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; border-top: none; }
+  .st { padding: 3px 10px; border-radius: 999px; font-size: 11px; } .st.c { background: rgba(143,165,138,.2); color: #b6d0b0; } .st.p { background: rgba(245,194,107,.18); color: #F5C26B; } .st.x { background: rgba(184,147,90,.18); color: #D9BC8A; }
+
+  /* flow + code */
+  .flow { display: grid; grid-template-columns: 1fr 1fr; gap: 70px; align-items: start; margin-top: 60px; }
+  .steps { display: grid; gap: 14px; }
+  .step { display: grid; grid-template-columns: 54px 1fr; gap: 16px; padding: 22px 24px; border-radius: 20px; opacity: .38; transition: opacity .6s, transform .6s var(--ease), border-color .4s; }
+  .step.on { opacity: 1; transform: translateX(10px); border-color: var(--accent); }
+  .step .n { font-family: var(--serif); font-size: 26px; color: var(--accent-ink); }
+  .step h4 { font-size: 18px; margin-bottom: 4px; } .step p { color: var(--ink-2); font-size: 15px; }
+  .term { border-radius: 22px; background: #17201B; color: #ECE9DF; overflow: hidden; position: sticky; top: 120px; box-shadow: 0 50px 100px -40px rgba(20,10,5,.6); }
+  .tabs { display: flex; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .tab { padding: 14px 20px; background: none; border: none; color: #8E9A90; cursor: pointer; font-size: 14px; border-bottom: 2px solid transparent; font-family: inherit; }
+  .tab.on { color: #fff; border-bottom-color: var(--accent); }
+  .code { padding: 26px; font-family: Consolas, "Courier New", monospace; font-size: 14px; color: #DAD7CC; white-space: pre; overflow-x: auto; min-height: 260px; }
+  .code .k { color: #D9BC8A; } .code .c { color: #7F8B82; }
+
+  /* slider */
+  .slider-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 30px; }
+  .arrows { display: flex; gap: 10px; }
+  .arrow { width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(12px); font-size: 20px; cursor: pointer; transition: background .3s, color .3s, transform .3s; color: var(--ink); }
+  .arrow:hover { background: var(--ink); color: var(--surface); transform: scale(1.08); }
+  .slider { display: flex; gap: 22px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-top: 50px; padding: 20px 4px 44px; cursor: grab; }
+  .slider::-webkit-scrollbar { display: none; }
+  .slide { flex: 0 0 min(420px, 84vw); scroll-snap-align: start; }
+  .slide .card { min-height: 340px; display: flex; flex-direction: column; justify-content: space-between; }
+  .slide .n { color: var(--accent-ink); font-weight: 600; font-size: 13px; letter-spacing: .14em; }
+  .slide h3 { font-family: var(--serif); font-weight: 400; font-size: 28px; line-height: 1.12; margin: 18px 0 14px; }
+  .meter-l { height: 4px; border-radius: 4px; background: var(--hair); margin-top: 26px; overflow: hidden; } .meter-l i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 1.6s var(--ease); }
+
+  /* status */
+  .status-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; margin-top: 56px; }
+  .pill { display: inline-block; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; margin-bottom: 18px; font-weight: 600; }
+  .pill.live { background: rgba(143,165,138,.3); color: #3d5a38; } .pill.mock { background: rgba(217,203,182,.7); color: #5a4a3a; } .pill.todo { border: 1px dashed var(--muted); color: var(--muted); }
+  .status-grid h3 { font-size: 22px; margin-bottom: 8px; } .status-grid p { color: var(--ink-2); font-size: 15px; }
+
+  .final { text-align: center; padding: 170px 0; }
+  .final h2 { max-width: 900px; margin: 18px auto; }
+  footer { border-top: 1px solid var(--hair); padding: 40px 0; color: var(--muted); font-size: 14px; position: relative; z-index: 2; background: rgba(255,255,255,.3); }
+  footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+
+
+  /* ----- premium polish ----- */
+  .progress { position: fixed; top: 0; left: 0; height: 2px; width: 100%; transform-origin: 0 50%; transform: scaleX(0); background: var(--accent); z-index: 150; }
+  .cursor { position: fixed; left: 0; top: 0; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--accent-ink); pointer-events: none; z-index: 160; opacity: 0; transition: width .35s var(--ease), height .35s var(--ease), margin .35s var(--ease), background .3s, opacity .3s; }
+  .cursor.on { opacity: 1; }
+  .cursor.big { width: 64px; height: 64px; margin: -32px 0 0 -32px; background: rgba(184,147,90,.22); }
+  .intro { position: fixed; inset: 0; background: var(--page); z-index: 300; display: grid; place-items: center; font-family: var(--serif); font-size: 34px; letter-spacing: .04em; transition: opacity .9s .4s, visibility 0s 1.3s; }
+  .intro b { color: var(--accent-ink); font-weight: 400; }
+  .intro.done { opacity: 0; visibility: hidden; }
+  section { padding: 160px 0; }
+  .hero h1 { font-size: clamp(46px, 6.8vw, 96px); letter-spacing: -.035em; }
+  .glass { border-radius: 26px; }
+  .btn { letter-spacing: .01em; }
+
+  .name-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 70px; align-items: center; }
+  .name-grid h2 .accent-w { color: var(--accent-ink); }
+  .name-cards { display: grid; gap: 16px; }
+  .name-cards .glass { padding: 26px 30px; display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: center; }
+  .name-cards b { font-family: var(--serif); font-weight: 400; font-size: 26px; color: var(--accent-ink); }
+  .name-cards p { color: var(--ink-2); font-size: 15px; }
+  .wordmark { font-family: var(--serif); font-size: clamp(54px, 9vw, 120px); line-height: 1; letter-spacing: -.03em; margin-bottom: 8px; }
+  .wordmark b { color: var(--accent-ink); font-weight: 400; }
+
+  .dev { display: grid; grid-template-columns: 150px 1fr; gap: 44px; align-items: center; padding: 56px 60px; }
+  .avatar { width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; font-family: var(--serif); font-size: 52px; color: var(--surface);
+    background: linear-gradient(145deg, #2c3d33, #131a16); box-shadow: 0 0 0 6px rgba(255,255,255,.5), 0 30px 60px -24px rgba(21,26,23,.6); }
+  .dev-name { font-family: var(--serif) !important; font-weight: 400 !important; font-size: clamp(36px, 4.4vw, 56px); letter-spacing: -.02em; margin: 10px 0 14px; line-height: 1.05; }
+  .dev p { color: var(--ink-2); font-size: 17px; max-width: 620px; }
+  .dev-links { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+  @media (hover: none) { .cursor { display: none; } }
+
+
+  /* ----- system stack (premium) ----- */
+  .layers { position: relative; height: 500px; perspective: 1500px; }
+  .stack { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(6deg) rotateY(-12deg); transition: transform .5s var(--ease); }
+  .spine { position: absolute; left: 50%; top: 40px; bottom: 40px; width: 1px; margin-left: -.5px; background: linear-gradient(to bottom, transparent, rgba(122,92,44,.5) 12%, rgba(122,92,44,.5) 88%, transparent); transform: translateZ(-10px); }
+  .packet { position: absolute; left: -4px; top: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(184,147,90,.25), 0 0 24px 4px rgba(184,147,90,.7); animation: travel 4.2s var(--ease) infinite; }
+  @keyframes travel { 0% { top: 0; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { top: calc(100% - 9px); opacity: 0; } }
+  .layer { width: 460px; height: 128px; margin-left: -230px; padding: 0 34px; border-radius: 22px; transform: translateZ(var(--z, 0px)); transition: transform .7s var(--ease), background .4s, border-color .4s, box-shadow .5s; overflow: visible; }
+  .layer.l1 { top: 20px; --z: 70px; } .layer.l2 { top: 186px; --z: 0px; } .layer.l3 { top: 352px; --z: -70px; }
+  .layer::after { content: attr(data-n); position: absolute; right: 30px; top: 50%; transform: translateY(-50%); font-family: var(--serif); font-size: 64px; line-height: 1; color: rgba(21,26,23,.07); pointer-events: none; transition: color .4s; }
+  .layer.active::after, .layer:hover::after { color: rgba(122,92,44,.22); }
+  .layer span { font-size: 27px; letter-spacing: -.01em; }
+  .layer.active, .layer:hover { background: rgba(255,255,255,.88); border-color: rgba(184,147,90,.8); box-shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 40px 70px -28px rgba(90,60,35,.5), 0 0 0 5px rgba(184,147,90,.12); }
+  .layer.active { transform: translateZ(calc(var(--z, 0px) + 36px)); }
+
+  /* contact buttons */
+  .contact { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+  .contact a { display: inline-flex; align-items: center; gap: 10px; }
+  .contact svg { width: 17px; height: 17px; fill: currentColor; flex: none; }
+  .foot-links { display: flex; gap: 22px; flex-wrap: wrap; }
+  .foot-links a { color: var(--ink-2); transition: color .3s; } .foot-links a:hover { color: var(--accent-ink); }
+
+  @media (max-width: 960px) {
+    .layer { width: 320px; margin-left: -160px; padding: 0 22px; } .layers { height: 470px; } .layer span { font-size: 22px; }
+    .name-grid, .dev { grid-template-columns: 1fr; gap: 34px; } .name-cards .glass { grid-template-columns: 1fr; gap: 6px; } .dev { padding: 36px 28px; } .avatar { width: 110px; height: 110px; font-size: 38px; }
+    .layers-wrap, .flow, .tour { grid-template-columns: 1fr; }
+    .features, .status-grid { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, 1fr); } .stat:nth-child(2) { border-right: none; } .stat:nth-child(-n+2) { border-bottom: 1px solid var(--hair); }
+    .links a:not(.nav-cta) { display: none; }
+    .term { position: static; }
+    .win-body { grid-template-columns: 1fr; } .side { display: none; } .kpi { grid-column: span 6; } .ringbox, .chart { grid-column: span 12; }
+    .floaty { display: none; }
+    .row { grid-template-columns: 1fr 1fr 1fr; } .row span:nth-child(n+4) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal, .word, .hero .lead, .hero .cta { opacity: 1 !important; transform: none !important; filter: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="intro" id="intro" aria-hidden="true">coal<b>ai</b></div>
+<div class="progress" id="progress" aria-hidden="true"></div>
+<div class="cursor" id="cursor" aria-hidden="true"></div>
+<div class="blobs" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div></div>
+<div class="spot" id="spot" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<nav>
+  <div class="bar">
+    <a class="logo" href="#top">coal<b>ai</b></a>
+    <div class="links">
+      <a href="#tour">Product</a>
+      <a href="#system">System</a>
+      <a href="#flow">How it works</a>
+      <a href="#cases">Use cases</a>
+      <a href="#status">Status</a>
+      <a href="#developer">Developer</a>
+      <a class="btn btn-dark nav-cta magnetic" href="#start">Run it locally</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-head">
+      <span class="eyebrow">COALAI · Cost-Optimized AI Infrastructure</span>
+      <h1 id="headline">One endpoint for every model. Controls your team can <em class="it">trust.</em></h1>
+      <p class="lead">COALAI sits between your apps and LLM providers. Apps call one OpenAI-compatible API. You get per-tenant keys, monthly budgets, model allowlists, automatic fallback, and cost tracking on every request.</p>
+      <div class="cta">
+        <a class="btn btn-accent magnetic" href="#start">Run it locally →</a>
+        <a class="btn btn-glass magnetic" href="#tour">Tour the product</a>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="halo"></div>
+      <div class="glass floaty f1"><b>Budget guard</b><span>Request stays under cap</span><small>checked before every provider call</small></div>
+      <div class="glass floaty f2"><b>Fallback</b><span>Groq → Ollama</span><small>before the first token</small></div>
+      <div class="glass floaty f3"><b>Allowlist</b><span>Per-tenant models</span><small>routes are checked too</small></div>
+
+      <div class="win">
+        <div class="win-top">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <div class="search">Search requests, tenants, models</div>
+          <div class="sim">Simulated data</div>
+        </div>
+        <div class="win-body">
+          <div class="side"><span class="on">D</span><span>K</span><span>B</span><span>R</span><span>L</span></div>
+          <div class="main">
+            <div class="tile kpi"><h6>Spend this month</h6><div class="v" data-money="42.1">$0.00</div><div class="d">under budget</div></div>
+            <div class="tile kpi"><h6>Requests</h6><div class="v" data-count="12480">0</div><div class="d">last 30 days</div></div>
+            <div class="tile kpi"><h6>Fallbacks</h6><div class="v" data-count="37">0</div><div class="d">handled without errors</div></div>
+            <div class="tile kpi"><h6>Cache hits</h6><div class="v" data-count="23" data-suffix="%">0</div><div class="d">deterministic requests</div></div>
+
+            <div class="tile ringbox">
+              <svg class="ring-svg" viewBox="0 0 120 120">
+                <circle class="ring-bg" cx="60" cy="60" r="50" fill="none" stroke-width="10"/>
+                <circle class="ring-fg" id="ring" cx="60" cy="60" r="50" fill="none" stroke-width="10" transform="rotate(-90 60 60)" stroke-dasharray="314" stroke-dashoffset="314"/>
+              </svg>
+              <div><h6>Budget used</h6><div class="v">42%</div><small>$42 of $100 cap</small></div>
+            </div>
+            <div class="tile chart">
+              <h6>Requests per day</h6>
+              <svg viewBox="0 0 400 118" preserveAspectRatio="none">
+                <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B8935A" stop-opacity=".45"/><stop offset="1" stop-color="#B8935A" stop-opacity="0"/></linearGradient></defs>
+                <path class="area" id="area" d="M0 90 C40 80 60 50 100 58 S160 96 200 62 S260 20 300 40 S360 28 400 14 L400 118 L0 118 Z"/>
+                <path class="line" id="line" d="M0 90 C40 80 60 50 100 58 S160 96 200 62 S260 20 300 40 S360 28 400 14"/>
+              </svg>
+            </div>
+            <div class="tile log"><h6>Live requests</h6><div class="rows" id="rows"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="strip" aria-hidden="true">
+  <div class="track">
+    <span><i>◆</i>Ollama</span><span><i>◆</i>Groq</span><span><i>◆</i>OpenRouter</span><span><i>◆</i>Anthropic</span><span><i>◆</i>PostgreSQL</span><span><i>◆</i>Redis</span><span><i>◆</i>Prometheus</span>
+    <span><i>◆</i>Ollama</span><span><i>◆</i>Groq</span><span><i>◆</i>OpenRouter</span><span><i>◆</i>Anthropic</span><span><i>◆</i>PostgreSQL</span><span><i>◆</i>Redis</span><span><i>◆</i>Prometheus</span>
+  </div>
+</div>
+
+<section style="padding:110px 0 40px">
+  <div class="wrap">
+    <div class="glass stats reveal">
+      <div class="stat"><div class="num"><span data-count="218">0</span></div><p>Unit tests passing</p></div>
+      <div class="stat"><div class="num"><span data-count="3">0</span><em>+</em></div><p>Providers with fallback</p></div>
+      <div class="stat"><div class="num"><span data-count="2">0</span></div><p>Providers live-tested end to end</p></div>
+      <div class="stat"><div class="num"><span data-count="5">0</span><em>min</em></div><p>Ledger reconciliation cycle</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="name" style="padding-bottom:60px">
+  <div class="wrap">
+    <div class="name-grid">
+      <div>
+        <span class="eyebrow reveal">The name</span>
+        <div class="wordmark reveal">coal<b>ai</b></div>
+        <h2 class="reveal" style="font-size:clamp(28px,3.4vw,44px)">Cost-Optimized AI Infrastructure.</h2>
+        <p class="sub reveal">It is the layer under your apps that decides which model answers, what it costs, and who is allowed to ask.</p>
+      </div>
+      <div class="name-cards">
+        <div class="glass reveal"><b>Cost</b><p>Every request has a price you can see and cap. Budgets are checked before a provider is called.</p></div>
+        <div class="glass reveal"><b>Optimized</b><p>Local models go first by default, and hosted providers take over only when needed. Each team can set its own order.</p></div>
+        <div class="glass reveal"><b>Infrastructure</b><p>It is not another app. It is the control layer your apps and agents sit on: keys, limits, fallback, and a ledger.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tour">
+  <div class="wrap">
+    <span class="eyebrow reveal">The product</span>
+    <h2 class="reveal">See where every <em class="it">dollar</em> goes.</h2>
+    <p class="sub reveal">A simulated walk-through of the three things operators check most. Pick a view.</p>
+    <div class="tour reveal">
+      <div class="tabs-v" id="tourTabs">
+        <button class="tbtn on" data-v="budgets"><b>Budgets</b><small>Caps per tenant, checked every request</small></button>
+        <button class="tbtn" data-v="route"><b>Route order</b><small>Which model goes first, per tenant</small></button>
+        <button class="tbtn" data-v="ledger"><b>Ledger</b><small>Every call, with its final state</small></button>
+      </div>
+      <div class="win"><div class="win-top"><div class="dots"><i></i><i></i><i></i></div><div class="sim">Simulated data</div></div><div class="tour-body" id="tourBody"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="system">
+  <div class="wrap">
+    <span class="eyebrow reveal">The system</span>
+    <h2 class="reveal">Every request passes through <em class="it">one gate.</em></h2>
+    <p class="sub reveal">Hover a layer to bring it forward.</p>
+    <div class="layers-wrap">
+      <div class="layers" id="layers">
+        <div class="stack" id="stack">
+          <div class="spine" aria-hidden="true"><i class="packet"></i></div>
+          <div class="glass layer l1" data-k="apps" data-n="01"><b>Layer 1</b><span>Your apps</span><small>any OpenAI-compatible client</small></div>
+          <div class="glass layer l2" data-k="gateway" data-n="02"><b>Layer 2</b><span>COALAI gateway</span><small>auth · limits · policy · budget · cache</small></div>
+          <div class="glass layer l3" data-k="providers" data-n="03"><b>Layer 3</b><span>Providers and ledger</span><small>Ollama · Groq · OpenRouter · Postgres</small></div>
+        </div>
+      </div>
+      <div class="panel"><div class="fade" id="dPanel"><div class="tag" id="dTag">Layer 1</div><h3 id="dTitle">Your apps</h3><p id="dText">Any app or SDK that speaks the OpenAI chat format. Change the base URL and use a COALAI key. No other code changes.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="features" style="padding-top:60px">
+  <div class="wrap">
+    <span class="eyebrow reveal">Features</span>
+    <h2 class="reveal">Controls that LLM bills <em class="it">actually</em> need</h2>
+    <div class="features">
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">K</div><h3>Per-tenant keys</h3><p>Each team or app gets its own key. Keys are stored as SHA-256 hashes. Revoking or suspending one takes effect immediately.</p></div></div>
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">$</div><h3>Monthly budgets</h3><p>Hard monthly caps per tenant. Every request is checked against the budget before it reaches a provider, including fallback attempts.</p></div></div>
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">A</div><h3>Model allowlists</h3><p>Limit which models a tenant can use. The allowlist also applies to routing, so a fallback cannot reach a model the tenant is not allowed.</p></div></div>
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">↻</div><h3>Provider fallback</h3><p>Ollama, Groq, and OpenRouter with circuit breakers. If one fails, the next takes the request. Streams fall back only before the first token.</p></div></div>
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">L</div><h3>Every call costed</h3><p>A two-phase ledger records each call as pending, then confirmed, cancelled, failed, or timed out. A reconciler clears stale rows.</p></div></div>
+      <div class="tilt reveal" data-tilt><div class="glass card"><div class="ico">◎</div><h3>Ready to observe</h3><p>Health and readiness endpoints and Prometheus metrics. Runs in Docker with Postgres, Redis, and database migrations.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="flow">
+  <div class="wrap">
+    <span class="eyebrow reveal">How it works</span>
+    <h2 class="reveal">What happens to <em class="it">one</em> request</h2>
+    <p class="sub reveal">Scroll to light up each step in order.</p>
+    <div class="flow">
+      <div class="steps" id="steps">
+        <div class="glass step"><div class="n">01</div><div><h4>Check the key</h4><p>The key is hashed and looked up. Revoked or suspended keys are rejected right away.</p></div></div>
+        <div class="glass step"><div class="n">02</div><div><h4>Rate and quota check</h4><p>Per-minute and per-day limits are checked atomically in Redis. If Redis is down, the request is refused.</p></div></div>
+        <div class="glass step"><div class="n">03</div><div><h4>Model allowlist</h4><p>The requested model and every route target must be on the tenant's list.</p></div></div>
+        <div class="glass step"><div class="n">04</div><div><h4>Exact-match cache</h4><p>Served from cache only when the answer is deterministic: temperature 0 or a fixed seed.</p></div></div>
+        <div class="glass step"><div class="n">05</div><div><h4>Budget, then provider</h4><p>Worst-case cost must fit the monthly budget. The first healthy provider gets the call, and the next takes over if it fails.</p></div></div>
+        <div class="glass step"><div class="n">06</div><div><h4>Record the cost</h4><p>The call is written as pending, then confirmed or cancelled. The response returns with provider, model, fallback, and cost.</p></div></div>
+      </div>
+      <div class="term tilt" id="term">
+        <div class="tabs">
+          <button class="tab on" data-tab="curl">curl</button>
+          <button class="tab" data-tab="python">Python</button>
+          <button class="tab" data-tab="resp">Response</button>
+        </div>
+        <pre class="code" id="codeBody"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="cases">
+  <div class="wrap">
+    <div class="slider-head">
+      <div><span class="eyebrow reveal">Use cases</span><h2 class="reveal">Built for the problems LLM bills <em class="it">create</em></h2></div>
+      <div class="arrows"><button class="arrow" id="prev" aria-label="Previous">←</button><button class="arrow" id="next" aria-label="Next">→</button></div>
+    </div>
+    <div class="slider" id="slider">
+      <article class="slide"><div class="glass card"><div><span class="n">01</span><h3>Stop a runaway loop from draining the month</h3><p>A retry bug hits the monthly cap, not your card. Requests stop with a 402 once the budget is used.</p></div><div class="meter-l"><i data-w="88"></i></div></div></article>
+      <article class="slide"><div class="glass card"><div><span class="n">02</span><h3>Keep working when one provider fails</h3><p>Circuit breakers stop calls to a failing provider. The request moves to the next one on the tenant's route order.</p></div><div class="meter-l"><i data-w="72"></i></div></div></article>
+      <article class="slide"><div class="glass card"><div><span class="n">03</span><h3>Give each team its own models</h3><p>Allowlists and route order are set per tenant. A research team can use a large model while a support bot stays on a cheap one.</p></div><div class="meter-l"><i data-w="64"></i></div></div></article>
+      <article class="slide"><div class="glass card"><div><span class="n">04</span><h3>Know what every call cost</h3><p>Each request has a ledger entry with provider, model, tokens, and estimated cost, so the monthly number can be explained.</p></div><div class="meter-l"><i data-w="80"></i></div></div></article>
+      <article class="slide"><div class="glass card"><div><span class="n">05</span><h3>Cut the cost of repeated questions</h3><p>Deterministic requests can be answered from cache. A cache failure only means a miss, not an error.</p></div><div class="meter-l"><i data-w="56"></i></div></div></article>
+    </div>
+  </div>
+</section>
+
+<section id="status">
+  <div class="wrap">
+    <span class="eyebrow reveal">Status</span>
+    <h2 class="reveal">What works, and what is <em class="it">next</em></h2>
+    <p class="sub reveal">We would rather show gaps than hide them.</p>
+    <div class="status-grid">
+      <div class="glass card reveal"><span class="pill live">Live-tested</span><h3>Ollama and Groq</h3><p>Chat, streaming, usage, fallback, and budget checks were run against these providers.</p></div>
+      <div class="glass card reveal"><span class="pill mock">Mock-tested</span><h3>Anthropic (Claude)</h3><p>The adapter passes its unit tests but has not run against the live API yet.</p></div>
+      <div class="glass card reveal"><span class="pill todo">Next</span><h3>Budget reservation</h3><p>Two concurrent requests can both pass the budget check today. Reserving the cost up front fixes this.</p></div>
+      <div class="glass card reveal"><span class="pill todo">Next</span><h3>Claude Code endpoint</h3><p>An Anthropic-format API so Claude Code can connect through COALAI. Not built yet.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="developer" style="padding-top:40px">
+  <div class="wrap">
+    <div class="glass dev reveal">
+      <div class="avatar" aria-hidden="true">AR</div>
+      <div>
+        <span class="eyebrow">The developer</span>
+        <h3 class="dev-name">Aryan Raj</h3>
+        <p>I built COALAI: the gateway, the usage ledger, and the provider adapters. I wanted to understand how an LLM gateway works from the inside, and to put real controls in front of model spend.</p>
+        <div class="contact">
+          <a class="btn btn-dark magnetic" href="mailto:parmararyan9955@gmail.com"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.6 2L12 12.4 19.4 7H4.6zM4 17h16V9.2l-8 5.8-8-5.8V17z"/></svg>Email me</a>
+          <a class="btn btn-glass magnetic" href="https://www.linkedin.com/in/aryanraj11/" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM3 9.75h4V21H3V9.75zM9.5 9.75h3.8v1.54h.05c.53-1 1.83-2.05 3.77-2.05 4.03 0 4.78 2.65 4.78 6.1V21h-4v-4.9c0-1.17-.02-2.67-1.63-2.67-1.63 0-1.88 1.27-1.88 2.59V21h-4V9.75z"/></svg>LinkedIn</a>
+          <a class="btn btn-glass magnetic" href="https://github.com/ARYANRAJ1121" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.35 1.08 2.92.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.7.11 2.5.34 1.9-1.29 2.74-1.02 2.74-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>GitHub</a>
+        </div>
+        <div class="dev-links" style="margin-top:14px"><a class="btn btn-glass magnetic" href="https://github.com/ARYANRAJ1121/COALAI" target="_blank" rel="noopener">View the COALAI repository</a></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="final" id="start">
+  <div class="wrap">
+    <span class="eyebrow reveal">Get started</span>
+    <h2 class="reveal">Put a budget and a gate in front of your <em class="it">models.</em></h2>
+    <p class="sub reveal" style="margin:0 auto">Start the stack with Docker, create a tenant, and point your existing client at it.</p>
+    <a class="btn btn-dark magnetic reveal" href="#top" style="margin-top:34px">Run it locally →</a>
+  </div>
+</section>
+
+<footer><div class="wrap"><span>coalai · Cost-Optimized AI Infrastructure</span><span class="foot-links"><span>Built by Aryan Raj</span><a href="mailto:parmararyan9955@gmail.com">Email</a><a href="https://www.linkedin.com/in/aryanraj11/" target="_blank" rel="noopener">LinkedIn</a><a href="https://github.com/ARYANRAJ1121" target="_blank" rel="noopener">GitHub</a></span></div></footer>
+
+<script>
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+
+  // intro curtain, scroll progress, cursor
+  const intro = $("#intro");
+  setTimeout(() => intro.classList.add("done"), reduce ? 0 : 700);
+  const prog = $("#progress");
+  const onProg = () => { const h = document.documentElement.scrollHeight - innerHeight; prog.style.transform = `scaleX(${h > 0 ? scrollY / h : 0})`; };
+  addEventListener("scroll", onProg, { passive: true }); onProg();
+  const cur = $("#cursor");
+  if (!reduce && matchMedia("(hover: hover)").matches) {
+    let cx = 0, cy = 0, tx = 0, ty = 0;
+    addEventListener("mousemove", (e) => { tx = e.clientX; ty = e.clientY; cur.classList.add("on"); });
+    const loop = () => { cx += (tx - cx) * .18; cy += (ty - cy) * .18; cur.style.transform = `translate(${cx}px, ${cy}px)`; requestAnimationFrame(loop); };
+    loop();
+    document.addEventListener("mouseover", (e) => cur.classList.toggle("big", !!e.target.closest("a, button, .layer, .tbtn, [data-tilt]")));
+    document.addEventListener("mouseleave", () => cur.classList.remove("on"));
+  }
+
+  // headline word reveal
+  const words = [];
+  const walk = (node) => [...node.childNodes].forEach((n) => {
+    if (n.nodeType === 3) {
+      const f = document.createDocumentFragment();
+      n.textContent.split(/(\s+)/).forEach((t) => {
+        if (!t) return;
+        if (/^\s+$/.test(t)) { f.appendChild(document.createTextNode(" ")); return; }
+        const s = document.createElement("span"); s.className = "word"; s.textContent = t; words.push(s); f.appendChild(s);
+      });
+      n.replaceWith(f);
+    } else if (n.nodeType === 1) walk(n);
+  });
+  walk($("#headline"));
+  words.forEach((w, i) => { w.style.transitionDelay = (i * 0.08) + "s"; });
+  requestAnimationFrame(() => { words.forEach((w) => w.classList.add("in")); $(".hero").classList.add("in-hero"); startHero(); });
+
+  // cursor light
+  addEventListener("mousemove", (e) => { const s = $("#spot"); s.style.setProperty("--mx", e.clientX + "px"); s.style.setProperty("--my", e.clientY + "px"); });
+
+  // magnetic buttons
+  $$(".magnetic").forEach((b) => {
+    b.addEventListener("mousemove", (e) => { const r = b.getBoundingClientRect(); b.style.transform = `translate(${(e.clientX - r.left - r.width / 2) * .25}px, ${(e.clientY - r.top - r.height / 2) * .35}px)`; });
+    b.addEventListener("mouseleave", () => { b.style.transform = ""; });
+  });
+
+  // glass light follows pointer + 3D tilt
+  $$(".glass").forEach((g) => g.addEventListener("mousemove", (e) => {
+    const r = g.getBoundingClientRect(); g.style.setProperty("--gx", (e.clientX - r.left) + "px"); g.style.setProperty("--gy", (e.clientY - r.top) + "px");
+  }));
+  $$("[data-tilt]").forEach((el) => {
+    el.addEventListener("mousemove", (e) => { const r = el.getBoundingClientRect(); const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+      el.style.transform = `perspective(900px) rotateX(${(.5 - py) * 12}deg) rotateY(${(px - .5) * 14}deg)`; });
+    el.addEventListener("mouseleave", () => { el.style.transform = ""; });
+  });
+
+  // hero stage: tilt with pointer, scroll parallax
+  const stage = $("#stage");
+  addEventListener("mousemove", (e) => {
+    if (reduce) return;
+    const r = stage.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+    const px = (e.clientX / innerWidth - .5), py = (e.clientY / innerHeight - .5);
+    stage.style.transform = `rotateX(${6 - py * 8}deg) rotateY(${px * 10}deg)`;
+  });
+  stage.style.transform = "rotateX(6deg)";
+
+  // reveal + count-up + meters
+  const fmt = (el, v) => {
+    if (el.dataset.money) el.textContent = "$" + v.toFixed(2);
+    else el.textContent = Math.round(v).toLocaleString() + (el.dataset.suffix || "");
+  };
+  const countUp = (el) => {
+    const target = +(el.dataset.money || el.dataset.count);
+    if (reduce) { fmt(el, target); return; }
+    const t0 = performance.now(), dur = 1800;
+    const step = (t) => { const p = Math.min(1, (t - t0) / dur); fmt(el, target * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add("in");
+    $$("[data-count],[data-money]", e.target).forEach(countUp);
+    $$("[data-w]", e.target).forEach((i) => { i.style.width = i.dataset.w + "%"; });
+    io.unobserve(e.target);
+  }), { threshold: .18 });
+  $$(".reveal, .slide").forEach((el) => io.observe(el));
+
+  // hero dashboard: counters, ring, chart, live log (all simulated)
+  function startHero() {
+    setTimeout(() => {
+      $$(".win [data-count],.win [data-money]", stage).forEach(countUp);
+      $("#ring").style.strokeDashoffset = 314 * (1 - .42);
+      $("#line").style.strokeDashoffset = 0; $("#area").style.opacity = 1;
+    }, 900);
+    const sample = [
+      ["support-bot", "llama3.2:3b", "ollama", "$0.0000", "ok"],
+      ["research", "gpt-oss-120b", "groq", "$0.0012", "ok"],
+      ["support-bot", "llama3.2:3b", "ollama", "$0.0000", "ok"],
+      ["research", "gpt-oss-120b → llama3.2:3b", "fallback", "$0.0000", "fb"],
+      ["docs-agent", "gpt-oss-20b", "groq", "$0.0004", "ok"],
+      ["support-bot", "cache hit", "cache", "$0.0000", "ok"],
+    ];
+    const rows = $("#rows"); let i = 0;
+    const add = () => {
+      const s = sample[i++ % sample.length];
+      const d = document.createElement("div"); d.className = "row";
+      d.innerHTML = `<span>${s[0]}</span><span>${s[1]}</span><span class="${s[4]}">${s[2]}</span><span>${(120 + Math.floor(Math.random() * 380))} ms</span><span>${s[3]}</span>`;
+      rows.prepend(d); while (rows.children.length > 5) rows.lastChild.remove();
+    };
+    for (let k = 0; k < 4; k++) add();
+    if (!reduce) setInterval(add, 1900);
+  }
+
+  // product tour (simulated views)
+  const views = {
+    budgets: `<h4>Budgets</h4><p>Each tenant has a monthly cap. A request that would go over it is stopped before it reaches a provider.</p>
+      ${[["support-bot", 31], ["research", 78], ["docs-agent", 54]].map(([n, v]) => `<div class="bar-row"><span>${n}</span><div class="meter"><i data-w="${v}"></i></div><span>${v}%</span></div>`).join("")}`,
+    route: `<h4>Route order</h4><p>Set the first model per tenant. If it fails, the next one takes over. Models outside the allowlist are never tried.</p>
+      <div class="route"><div class="chip first">groq · gpt-oss-120b</div><span class="arrow-s">→</span><div class="chip">openrouter · free model</div><span class="arrow-s">→</span><div class="chip">ollama · llama3.2:3b</div></div>
+      <p style="margin-top:18px">Tenant: <b style="color:#ECE9DF">research</b> · Allowlist: 3 models</p>`,
+    ledger: `<h4>Ledger</h4><p>Every call is written as pending, then settled. A reconciler clears any that were left open.</p>
+      <table class="ledger"><tr><th>Tenant</th><th>Model</th><th>Cost</th><th>State</th></tr>
+      <tr><td>research</td><td>gpt-oss-120b</td><td>$0.0012</td><td><span class="st c">Confirmed</span></td></tr>
+      <tr><td>docs-agent</td><td>gpt-oss-20b</td><td>$0.0004</td><td><span class="st c">Confirmed</span></td></tr>
+      <tr><td>research</td><td>gpt-oss-120b</td><td>n/a</td><td><span class="st p">Pending</span></td></tr>
+      <tr><td>support-bot</td><td>llama3.2:3b</td><td>$0.0000</td><td><span class="st x">Cancelled</span></td></tr></table>`,
+  };
+  const tb = $("#tourBody");
+  const setView = (k) => { tb.innerHTML = views[k]; requestAnimationFrame(() => setTimeout(() => $$("[data-w]", tb).forEach((i) => { i.style.width = i.dataset.w + "%"; }), 60)); $$(".tbtn").forEach((b) => b.classList.toggle("on", b.dataset.v === k)); };
+  $$(".tbtn").forEach((b) => b.addEventListener("click", () => setView(b.dataset.v)));
+  setView("budgets");
+
+  // 3D layer stack: depth grows with scroll, tilts with the pointer
+  const layers = $$(".layer");
+  const stackEl = $("#stack"), layersEl = $("#layers");
+  let tiltX = 6, tiltY = -12;
+  const applyStack = () => { stackEl.style.transform = `rotateX(${tiltX}deg) rotateY(${tiltY}deg)`; };
+  const onLayers = () => {
+    if (reduce) return;
+    const r = layersEl.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (innerHeight - r.top) / (innerHeight + r.height)));
+    const gap = 50 + p * 50;
+    layers.forEach((l, i) => l.style.setProperty("--z", ((1 - i) * gap) + "px"));
+  };
+  addEventListener("scroll", onLayers, { passive: true }); onLayers();
+  layersEl.addEventListener("mousemove", (e) => {
+    if (reduce) return;
+    const r = layersEl.getBoundingClientRect();
+    tiltY = -12 + ((e.clientX - r.left) / r.width - .5) * 14;
+    tiltX = 6 - ((e.clientY - r.top) / r.height - .5) * 10;
+    applyStack();
+  });
+  layersEl.addEventListener("mouseleave", () => { tiltX = 6; tiltY = -12; applyStack(); });
+  const details = {
+    apps: ["Layer 1", "Your apps", "Any app or SDK that speaks the OpenAI chat format. Change the base URL and use a COALAI key. No other code changes."],
+    gateway: ["Layer 2", "The gateway", "Authentication, rate limits, policy, budget, and cache run here in a fixed order. If a step fails, the request stops."],
+    providers: ["Layer 3", "Providers and ledger", "Ollama, Groq, and OpenRouter, with circuit breakers. Claude is mock-tested only. Every call is written to a two-phase ledger."],
+  };
+  const panel = $("#dPanel");
+  const show = (k) => {
+    panel.classList.add("out");
+    setTimeout(() => { const [a, b, c] = details[k]; $("#dTag").textContent = a; $("#dTitle").textContent = b; $("#dText").textContent = c; panel.classList.remove("out"); }, 300);
+    layers.forEach((l) => l.classList.toggle("active", l.dataset.k === k));
+  };
+  layers.forEach((l) => { l.addEventListener("mouseenter", () => show(l.dataset.k)); l.addEventListener("click", () => show(l.dataset.k)); });
+
+  // request steps
+  const steps = $$(".step");
+  const onSteps = () => { const mid = innerHeight * .62; steps.forEach((s) => s.classList.toggle("on", s.getBoundingClientRect().top < mid)); };
+  addEventListener("scroll", onSteps, { passive: true }); onSteps();
+
+  // code tabs
+  const code = {
+    curl: `<span class="c"># Point any OpenAI-compatible client at COALAI</span>
+<span class="k">curl</span> http://localhost:8000/v1/chat/completions \\
+  -H "Authorization: Bearer YOUR_COALAI_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "default", "messages": [{"role": "user", "content": "Hello"}]}'`,
+    python: `<span class="c"># Only the base URL and key change</span>
+<span class="k">from</span> openai <span class="k">import</span> OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8000/v1",
+    api_key="YOUR_COALAI_KEY",
+)
+reply = client.chat.completions.create(
+    model="default",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(reply.choices[0].message.content)`,
+    resp: `<span class="c">// the standard OpenAI fields, plus a coalai block</span>
+{
+  "choices": [{ "message": { "role": "assistant", "content": "Hello!" } }],
+  "usage": { "prompt_tokens": 28, "completion_tokens": 10 },
+  "coalai": {
+    "provider_used": "ollama",
+    "model_used": "llama3.2:3b",
+    "fallback_triggered": false,
+    "estimated_cost_usd": 0.0,
+    "routing_reason": "primary_target"
+  }
+}`,
+  };
+  const cb = $("#codeBody"), tabs = $$(".tab");
+  const setTab = (n) => { tabs.forEach((t) => t.classList.toggle("on", t.dataset.tab === n)); cb.innerHTML = code[n]; };
+  tabs.forEach((t) => t.addEventListener("click", () => setTab(t.dataset.tab)));
+  setTab("curl");
+
+  // slider
+  const slider = $("#slider"), stepW = () => $(".slide", slider).offsetWidth + 22;
+  $("#prev").onclick = () => slider.scrollBy({ left: -stepW(), behavior: "smooth" });
+  $("#next").onclick = () => slider.scrollBy({ left: stepW(), behavior: "smooth" });
+  let down = false, sx = 0, sl = 0;
+  slider.addEventListener("mousedown", (e) => { down = true; sx = e.pageX; sl = slider.scrollLeft; slider.style.scrollSnapType = "none"; });
+  addEventListener("mouseup", () => { if (down) { down = false; slider.style.scrollSnapType = ""; } });
+  slider.addEventListener("mousemove", (e) => { if (down) slider.scrollLeft = sl - (e.pageX - sx); });
+})();
+</script>
+</body>
+</html>
