@@ -314,6 +314,26 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .reveal, .word, .hero .lead, .hero .cta { opacity: 1 !important; transform: none !important; filter: none !important; }
   }
+
+  /* Live demo */
+  .live-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #B5B0A3; box-shadow: 0 0 0 4px rgba(181,176,163,.25); }
+  .dot.ok { background: #5E8C63; box-shadow: 0 0 0 4px rgba(94,140,99,.25); }
+  .dot.bad { background: #B4584B; box-shadow: 0 0 0 4px rgba(180,88,75,.22); }
+  .dot.wait { background: var(--accent); box-shadow: 0 0 0 4px rgba(184,147,90,.25); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .4; } }
+  .live-text { font-size: 14px; color: var(--ink-2); }
+  .demo { margin-top: 34px; padding: 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .demo label { display: block; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--accent-ink); font-weight: 600; margin-bottom: 10px; }
+  .demo textarea { width: 100%; min-height: 150px; resize: vertical; padding: 16px; border-radius: 16px; border: 1px solid var(--hair); background: rgba(255,255,255,.6); color: var(--ink); font: 15px/1.5 var(--sans); }
+  .demo textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .demo .row { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
+  .demo .btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .out { min-height: 150px; padding: 16px; border-radius: 16px; background: var(--window); color: #DAD7CC; font: 14px/1.6 Consolas, "Courier New", monospace; white-space: pre-wrap; word-break: break-word; }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .meta span { font-size: 12px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.55); border: 1px solid var(--hair); color: var(--ink-2); }
+  .fine { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  @media (max-width: 860px) { .demo { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -333,7 +353,7 @@
       <a href="#system">System</a>
       <a href="#flow">How it works</a>
       <a href="#cases">Use cases</a>
-      <a href="#status">Status</a>
+      <a href="#live">Live demo</a><a href="#status">Status</a>
       <a href="#developer">Developer</a>
       <a class="btn btn-dark nav-cta magnetic" href="#start">Run it locally</a>
     </div>
@@ -523,6 +543,31 @@
   </div>
 </section>
 
+<section id="live">
+  <div class="wrap">
+    <span class="eyebrow reveal">Live demo</span>
+    <h2 class="reveal">Talk to the real gateway</h2>
+    <p class="sub reveal">This box sends your message to the deployed COALAI gateway, the same OpenAI-compatible endpoint your apps would call. The request is authenticated, rate limited, routed, and logged like any other.</p>
+    <div class="live-head reveal"><span class="dot wait" id="gwDot"></span><span class="live-text" id="gwText">Checking the gateway...</span></div>
+    <div class="glass demo reveal">
+      <div>
+        <label for="prompt">Your message</label>
+        <textarea id="prompt" maxlength="500">Explain in two sentences why a gateway between apps and LLM providers is useful.</textarea>
+        <div class="row">
+          <button class="btn btn-dark" id="send" type="button" disabled>Send request</button>
+          <span class="live-text" id="sendNote"></span>
+        </div>
+        <p class="fine">Demo key with a small rate limit and budget. The free host sleeps when idle, so the first request after a pause can take up to a minute. Do not paste anything private.</p>
+      </div>
+      <div>
+        <label>Response</label>
+        <div class="out" id="out" aria-live="polite">The reply will appear here.</div>
+        <div class="meta" id="meta"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="status">
   <div class="wrap">
     <span class="eyebrow reveal">Status</span>
@@ -567,6 +612,7 @@
 
 <footer><div class="wrap"><span>coalai · Cost-Optimized AI Infrastructure</span><span class="foot-links"><span>Built by Aryan Raj</span><a href="mailto:parmararyan9955@gmail.com">Email</a><a href="https://www.linkedin.com/in/aryanraj11/" target="_blank" rel="noopener">LinkedIn</a><a href="https://github.com/ARYANRAJ1121" target="_blank" rel="noopener">GitHub</a></span></div></footer>
 
+<script src="config.js"></script>
 <script>
 (() => {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -786,6 +832,73 @@ print(reply.choices[0].message.content)`,
   slider.addEventListener("mousedown", (e) => { down = true; sx = e.pageX; sl = slider.scrollLeft; slider.style.scrollSnapType = "none"; });
   addEventListener("mouseup", () => { if (down) { down = false; slider.style.scrollSnapType = ""; } });
   slider.addEventListener("mousemove", (e) => { if (down) slider.scrollLeft = sl - (e.pageX - sx); });
+
+  /* Live demo against the deployed gateway */
+  (() => {
+    const cfg = window.COALAI_CONFIG || {};
+    const base = (cfg.GATEWAY_URL || "").replace(/\/$/, "");
+    const dot = $("#gwDot"), txt = $("#gwText"), btn = $("#send"), note = $("#sendNote");
+    const out = $("#out"), meta = $("#meta"), prompt = $("#prompt");
+    if (!dot || !base) return;
+    const setState = (cls, msg) => { dot.className = "dot " + cls; txt.textContent = msg; };
+    const chip = (t) => { const e = document.createElement("span"); e.textContent = t; meta.appendChild(e); };
+    let ready = false;
+
+    async function check() {
+      setState("wait", "Checking the gateway (a sleeping host can take up to a minute)...");
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 70000);
+        const r = await fetch(base + "/ready", { signal: ctl.signal });
+        clearTimeout(timer);
+        const j = await r.json();
+        if (r.ok && j.postgres && j.redis) {
+          ready = true;
+          setState("ok", "Gateway online. Postgres and Redis are healthy.");
+          btn.disabled = !cfg.DEMO_KEY;
+          note.textContent = cfg.DEMO_KEY ? "" : "Demo key not configured yet.";
+        } else {
+          setState("bad", "Gateway reachable but not ready.");
+        }
+      } catch (e) {
+        setState("bad", "Gateway unreachable right now. It may be waking up, try again shortly.");
+      }
+    }
+
+    btn.addEventListener("click", async () => {
+      const text = prompt.value.trim();
+      if (!text || !ready) return;
+      btn.disabled = true; meta.textContent = ""; out.textContent = "Sending...";
+      note.textContent = "";
+      const t0 = performance.now();
+      try {
+        const r = await fetch(base + "/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.DEMO_KEY },
+          body: JSON.stringify({ model: "default", max_tokens: 150, messages: [{ role: "user", content: text }] }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const m = (j.error && j.error.message) || ("HTTP " + r.status);
+          out.textContent = r.status === 429 ? "The demo rate limit was hit. Wait a minute and try again." : "Request refused: " + m;
+          chip("HTTP " + r.status);
+        } else {
+          const c = j.choices && j.choices[0] && j.choices[0].message;
+          out.textContent = (c && c.content) || "(empty reply)";
+          chip(Math.round(performance.now() - t0) + " ms");
+          if (j.model) chip("model: " + j.model);
+          if (j.usage && j.usage.total_tokens != null) chip(j.usage.total_tokens + " tokens");
+          const id = r.headers.get("X-COALAI-Request-ID");
+          if (id) chip("request " + id.slice(0, 8));
+        }
+      } catch (e) {
+        out.textContent = "Could not reach the gateway. Try again in a moment.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    check();
+  })();
 })();
 </script>
 </body>
