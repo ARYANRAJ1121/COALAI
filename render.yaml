@@ -3,7 +3,7 @@
 #   - the web service sleeps after 15 minutes without traffic
 #   - the free Postgres database expires 30 days after creation
 #   - the free Key Value store keeps nothing across restarts
-# Migrations run in the start command because preDeployCommand is paid-only.
+# Migrations run in the start script (deploy/start.sh) because preDeployCommand is paid-only.
 
 services:
   - type: web
@@ -11,7 +11,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    dockerCommand: sh -c "alembic upgrade head && uvicorn coalai.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    dockerCommand: /app/start.sh
     healthCheckPath: /health
     envVars:
       - key: PORT
