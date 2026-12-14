@@ -284,7 +284,7 @@ Ollama is enabled by default. Enable hosted cloud fallbacks by setting their key
 # Cloud Tier 2: Groq (ultra-fast open models)
 GROQ_ENABLED=true
 GROQ_API_KEY=gsk_your_groq_api_key
-GROQ_DEFAULT_MODEL=llama-3.1-8b-instant
+GROQ_DEFAULT_MODEL=openai/gpt-oss-20b
 
 # Cloud Tier 3: OpenRouter (broad model aggregator & emergency fallback)
 OPENROUTER_ENABLED=true
