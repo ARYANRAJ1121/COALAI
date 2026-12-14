@@ -137,6 +137,13 @@ class Settings(BaseSettings):
     # How often this process sweeps stale PENDING rows (seconds). 0 disables the sweep.
     accounting_reconcile_interval_seconds: float = 300.0
 
+    @field_validator("groq_api_key", "anthropic_api_key", "openrouter_api_key")
+    @classmethod
+    def strip_api_key_whitespace(cls, v: str) -> str:
+        # A pasted key often carries a trailing newline, which makes the HTTP
+        # library reject the Authorization header.
+        return v.strip()
+
     @field_validator("retry_jitter_factor")
     @classmethod
     def jitter_in_range(cls, v: float) -> float:

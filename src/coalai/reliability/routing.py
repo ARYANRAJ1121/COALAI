@@ -14,6 +14,7 @@ Dispatches requests down an ordered chain of RouteTargets:
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 
 from coalai.accounting.cost import calculate_cost
@@ -30,6 +31,21 @@ from coalai.observability.logging import get_logger
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
+
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)(bearer\s+)[^\s'\"\\]+"),
+    re.compile(r"(?i)((?:x-api-key|api[-_]?key|authorization)['\"]?\s*[:=]\s*['\"]?)[^\s'\",\\]+"),
+    re.compile(r"\b(?:gsk|sk|coal_sk|coal)_[A-Za-z0-9_\-]{16,}"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Remove credentials from text that is returned to API callers."""
+    out = text
+    for pat in _SECRET_PATTERNS[:2]:
+        out = pat.sub(lambda m: m.group(1) + "***", out)
+    return _SECRET_PATTERNS[2].sub("***", out)
+
 
 log = get_logger(__name__)
 
@@ -251,7 +267,7 @@ class FallbackRouter:
 
         raise COALAIError(
             COALAIErrorType.ALL_PROVIDERS_FAILED,
-            f"All provider targets failed or circuit breakers are OPEN. Last error: {last_error.message if last_error else 'none'}",
+            f"All provider targets failed or circuit breakers are OPEN. Last error: {redact_secrets(last_error.message) if last_error else 'none'}",
             http_status=503,
         )
 
@@ -382,7 +398,7 @@ class FallbackRouter:
 
         raise COALAIError(
             COALAIErrorType.ALL_PROVIDERS_FAILED,
-            f"All streaming provider targets failed. Last error: {last_error.message if last_error else 'none'}",
+            f"All streaming provider targets failed. Last error: {redact_secrets(last_error.message) if last_error else 'none'}",
             http_status=503,
         )
 
