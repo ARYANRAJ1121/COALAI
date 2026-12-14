@@ -1,0 +1,51 @@
+# Render Blueprint for the COALAI gateway (demo deployment, free plan).
+# Free-plan limits to know about (see docs/deploy-render-vercel.md):
+#   - the web service sleeps after 15 minutes without traffic
+#   - the free Postgres database expires 30 days after creation
+#   - the free Key Value store keeps nothing across restarts
+# Migrations run in the start command because preDeployCommand is paid-only.
+
+services:
+  - type: web
+    name: coalai-gateway
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerCommand: sh -c "alembic upgrade head && uvicorn coalai.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: APP_DEBUG
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: coalai-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: coalai-redis
+          property: connectionString
+      # Ollama is not available on Render, so hosted providers do the work.
+      - key: GROQ_ENABLED
+        value: "true"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_ENABLED
+        value: "false"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: METRICS_API_KEY
+        generateValue: true
+
+  - type: keyvalue
+    name: coalai-redis
+    plan: free
+    ipAllowList: []
+
+databases:
+  - name: coalai-db
+    plan: free
+    databaseName: coalai
+    user: coalai

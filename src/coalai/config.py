@@ -6,6 +6,17 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def normalize_database_url(url: str) -> str:
+    """Hosting platforms hand out postgres:// or postgresql:// URLs.
+
+    The app and Alembic use the asyncpg driver, so rewrite the scheme.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+asyncpg://" + url[len(prefix):]
+    return url
+
+
 class Settings(BaseSettings):
     """
     All COALAI configuration is sourced from environment variables.
@@ -114,6 +125,7 @@ class Settings(BaseSettings):
                 if not secret_value:
                     raise ValueError(f"Configured {field_name}_file is empty")
                 setattr(self, field_name, secret_value)
+        self.database_url = normalize_database_url(self.database_url)
         return self
 
     # Graceful shutdown
