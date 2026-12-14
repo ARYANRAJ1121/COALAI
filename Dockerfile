@@ -25,6 +25,10 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY migrations/ migrations/
 COPY alembic.ini .
 
+# Start script for hosted deployments (migrate, then serve); local compose ignores it.
+COPY deploy/start.sh /app/start.sh
+RUN chmod +x /app/start.sh
+
 # Create non-root user
 RUN useradd -m -u 1000 coalai && chown -R coalai:coalai /app
 USER coalai
