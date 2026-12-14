@@ -289,7 +289,7 @@ async def list_models(
         default_models = [
             ("llama3.2:3b", "ollama", 128000, False),
             ("llama3.2:1b", "ollama", 128000, False),
-            ("llama-3.1-8b-instant", "groq", 128000, True),
+            ("openai/gpt-oss-20b", "groq", 128000, True),
             ("meta-llama/llama-3.1-8b-instruct:free", "openrouter", 128000, True),
         ]
         for mid, prov, ctx_win, tools in default_models:
