@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     # ── Groq (free tier cloud inference) ──────────────────────────────────────
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com"
-    groq_default_model: str = "llama-3.1-8b-instant"
+    groq_default_model: str = "openai/gpt-oss-20b"
     groq_enabled: bool = False
 
     # ── Anthropic (Claude). Off unless a key is set and anthropic_enabled is true. ──
