@@ -903,7 +903,7 @@ print(reply.choices[0].message.content)`,
         const r = await fetch(base + "/v1/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.DEMO_KEY },
-          body: JSON.stringify({ model: "default", max_tokens: 150, messages: [{ role: "user", content: text }] }),
+          body: JSON.stringify({ model: "default", max_tokens: 400, messages: [{ role: "user", content: text }] }),
         });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) {
