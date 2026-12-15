@@ -14,6 +14,7 @@ Dispatches requests down an ordered chain of RouteTargets:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import AsyncIterator
 
@@ -30,7 +31,7 @@ from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.observability.logging import get_logger
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
-from coalai.reliability.context import ContextCompactor
+from coalai.reliability.context import ContextCompactor, estimate_tokens
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
 
 _SECRET_PATTERNS = (
@@ -56,9 +57,11 @@ DEFAULT_OUTPUT_TOKEN_ESTIMATE = 4096
 
 
 def _estimate_input_tokens(ctx: PipelineContext) -> int:
-    """Upper-bound token estimate. ~3 characters per token is deliberately pessimistic."""
-    chars = sum(len(str(getattr(m, "content", "") or "")) for m in ctx.messages)
-    return chars // 3 + 1
+    """Upper-bound token estimate: message text, tool calls and tool definitions."""
+    tokens = estimate_tokens(ctx.messages)
+    if ctx.tools:
+        tokens += len(json.dumps(ctx.tools, default=str)) // 3 + 1
+    return tokens
 
 
 def _fits_budget(ctx: PipelineContext, target: RouteTarget) -> bool:

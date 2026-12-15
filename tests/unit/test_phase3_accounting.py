@@ -62,9 +62,8 @@ async def test_budget_exceeded_raises_402() -> None:
     session = MagicMock()
     # Budget, unknown-cost row count, and spend total.
     budget_result = MagicMock(scalar_one_or_none=MagicMock(return_value=mock_budget))
-    unknown_result = MagicMock(scalar=MagicMock(return_value=0))
-    spend_result = MagicMock(scalar=MagicMock(return_value=55.0))
-    session.execute = AsyncMock(side_effect=[budget_result, unknown_result, spend_result])
+    usage_result = MagicMock(one=MagicMock(return_value=(0, 55.0)))  # (unknown-price rows, spend)
+    session.execute = AsyncMock(side_effect=[budget_result, usage_result])
 
     with pytest.raises(COALAIError) as exc_info:
         await check_budget_limit(tenant_id, session)
@@ -86,9 +85,8 @@ async def test_budget_within_limit_passes() -> None:
 
     session = MagicMock()
     budget_result = MagicMock(scalar_one_or_none=MagicMock(return_value=mock_budget))
-    unknown_result = MagicMock(scalar=MagicMock(return_value=0))
-    spend_result = MagicMock(scalar=MagicMock(return_value=20.0))  # $20 spend
-    session.execute = AsyncMock(side_effect=[budget_result, unknown_result, spend_result])
+    usage_result = MagicMock(one=MagicMock(return_value=(0, 20.0)))  # $20 spend
+    session.execute = AsyncMock(side_effect=[budget_result, usage_result])
 
     await check_budget_limit(tenant_id, session)
 
@@ -122,7 +120,7 @@ async def test_budget_fails_closed_when_prior_usage_has_unknown_cost() -> None:
     session.execute = AsyncMock(
         side_effect=[
             MagicMock(scalar_one_or_none=MagicMock(return_value=budget)),
-            MagicMock(scalar=MagicMock(return_value=1)),
+            MagicMock(one=MagicMock(return_value=(1, 0.0))),
         ]
     )
     with pytest.raises(COALAIError) as exc_info:

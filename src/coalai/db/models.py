@@ -162,6 +162,8 @@ class AccountingLedger(Base):
         Index("ix_accounting_ledger_tenant_id", "tenant_id"),
         Index("ix_accounting_ledger_status", "status"),
         Index("ix_accounting_ledger_created_at", "created_at"),
+        # Serves the monthly budget sum: one tenant, one month.
+        Index("ix_accounting_ledger_tenant_created", "tenant_id", "created_at"),
     )
 
 

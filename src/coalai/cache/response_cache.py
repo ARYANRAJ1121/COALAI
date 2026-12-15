@@ -15,8 +15,10 @@ Non-goals (Phase 5):
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +29,27 @@ from coalai.observability.logging import get_logger
 from coalai.observability.metrics import record_cache_hit, record_cache_miss
 
 log = get_logger(__name__)
+
+# Entries at least this long are zlib-compressed before they go into Redis. Small managed
+# Redis plans hold tens of MB, so smaller entries mean more cached answers per MB. Text
+# usually shrinks to about half even after base85 encoding. Plain JSON entries written by
+# older versions still load, because compressed ones carry a prefix.
+COMPRESS_MIN_CHARS = 512
+_COMPRESSED_PREFIX = "z1:"
+
+
+def pack_entry(raw: str) -> str:
+    """Compress a serialized entry when that makes it smaller; otherwise keep it as is."""
+    if len(raw) < COMPRESS_MIN_CHARS:
+        return raw
+    packed = _COMPRESSED_PREFIX + base64.b85encode(zlib.compress(raw.encode("utf-8"), 6)).decode("ascii")
+    return packed if len(packed) < len(raw) else raw
+
+
+def unpack_entry(stored: str) -> str:
+    if stored.startswith(_COMPRESSED_PREFIX):
+        return zlib.decompress(base64.b85decode(stored[len(_COMPRESSED_PREFIX):])).decode("utf-8")
+    return stored
 
 
 def compute_cache_key(
@@ -135,7 +158,7 @@ async def get_cached_response(key: str) -> dict[str, Any] | None:
         return None
 
     try:
-        data = json.loads(raw)
+        data = json.loads(unpack_entry(raw))
         if not isinstance(data, dict):
             raise ValueError("Cached response must be a JSON object")
         deserialize_result(data)
@@ -144,7 +167,7 @@ async def get_cached_response(key: str) -> dict[str, Any] | None:
         record_cache_hit(cache_type="exact")
         log.debug("response_cache_hit", key=key)
         return data
-    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (json.JSONDecodeError, TypeError, ValueError, zlib.error) as exc:
         log.warning("response_cache_deserialize_failed", key=key, error=str(exc))
         record_cache_miss(cache_type="exact")
         return None
@@ -169,7 +192,7 @@ async def set_cached_response(
     if ttl <= 0:
         return
     try:
-        raw = json.dumps(response_data, separators=(",", ":"))
+        raw = pack_entry(json.dumps(response_data, separators=(",", ":")))
         stored = await redis_set(key, raw, ttl_seconds=ttl, use_case="response_cache")
         if stored:
             log.debug("response_cache_stored", key=key, ttl=ttl)

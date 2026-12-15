@@ -120,43 +120,29 @@ async def check_budget_limit(
         # failed or timed-out stream may still have been billed upstream.
         AccountingLedger.status.in_(["CONFIRMED", "PENDING", "CANCELLED", "FAILED", "TIMED_OUT"]),
     ]
-    unknown_stmt = select(func.count()).where(
-        *base_filter,
-        AccountingLedger.estimated_cost_usd.is_(None),
-    )
+    # One aggregate pass over the month's rows: how many have an unknown price, and the spend.
+    usage_stmt = select(
+        func.count().filter(AccountingLedger.estimated_cost_usd.is_(None)),
+        func.coalesce(func.sum(AccountingLedger.estimated_cost_usd), 0.0),
+    ).where(*base_filter)
     try:
-        unknown_res = execute_fn(unknown_stmt)
-        if hasattr(unknown_res, "__await__"):
-            unknown_res = await unknown_res
-        if int(unknown_res.scalar() or 0) > 0:
-            raise COALAIError(
-                COALAIErrorType.SERVICE_UNAVAILABLE,
-                "Cannot enforce this tenant's budget while prior usage has unknown pricing.",
-                http_status=503,
-            )
-    except COALAIError:
-        raise
+        usage_res = execute_fn(usage_stmt)
+        if hasattr(usage_res, "__await__"):
+            usage_res = await usage_res
+        unknown_count, spend = usage_res.one()
     except SQLAlchemyError as exc:
         raise COALAIError(
             COALAIErrorType.SERVICE_UNAVAILABLE,
             "Tenant budget usage could not be verified.",
             http_status=503,
         ) from exc
-
-    spend_stmt = select(func.coalesce(func.sum(AccountingLedger.estimated_cost_usd), 0.0)).where(
-        *base_filter
-    )
-    try:
-        spend_res = execute_fn(spend_stmt)
-        if hasattr(spend_res, "__await__"):
-            spend_res = await spend_res
-        current_spend = float(spend_res.scalar() or 0.0)
-    except SQLAlchemyError as exc:
+    if int(unknown_count or 0) > 0:
         raise COALAIError(
             COALAIErrorType.SERVICE_UNAVAILABLE,
-            "Tenant budget usage could not be verified.",
+            "Cannot enforce this tenant's budget while prior usage has unknown pricing.",
             http_status=503,
-        ) from exc
+        )
+    current_spend = float(spend or 0.0)
 
     if current_spend >= float(budget.limit_usd):
         log.warning(
