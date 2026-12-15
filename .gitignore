@@ -10,3 +10,6 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+
+# Local project memory: the graph is rebuilt from source
+.coalai/graph.json
