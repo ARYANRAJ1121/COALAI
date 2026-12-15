@@ -220,6 +220,11 @@ class PipelineContext:
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any | None = None
     routing_reason: str | None = None
+    # Context-window guard: targets skipped for size, and turns dropped to fit.
+    context_skipped_targets: list[str] = field(default_factory=list)
+    context_compacted_messages: int = 0
+    context_tokens_saved: int = 0
+    context_summary_used: bool = False
 
     # ── Set by budget check (None = tenant has no monthly budget) ──────────────
     # Remaining USD the tenant can still spend this month. The fallback router

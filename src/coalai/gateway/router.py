@@ -592,6 +592,10 @@ async def _handle_buffered(
             total_latency_ms=round(ctx.total_latency_ms, 1),
             ttft_ms=ctx.result.ttft_ms,
             routing_reason=ctx.routing_reason or ("fallback_target" if fallback_triggered else "primary_target"),
+            context_compacted_messages=ctx.context_compacted_messages,
+            context_tokens_saved=ctx.context_tokens_saved,
+            context_summary_used=ctx.context_summary_used,
+            context_skipped_targets=ctx.context_skipped_targets,
         ),
     )
     response_body = response.model_dump()
@@ -728,12 +732,21 @@ async def _handle_streaming(
             finally:
                 _finalize_request(ctx, status=outcome)
 
+    stream_headers = {
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "X-COALAI-Request-ID": str(ctx.request_id),
+    }
+    # The stream body is plain OpenAI chunks, so context-guard details travel as headers.
+    if ctx.context_compacted_messages:
+        stream_headers["X-COALAI-Context-Compacted"] = str(ctx.context_compacted_messages)
+        stream_headers["X-COALAI-Context-Tokens-Saved"] = str(ctx.context_tokens_saved)
+        stream_headers["X-COALAI-Context-Summary"] = "1" if ctx.context_summary_used else "0"
+    if ctx.context_skipped_targets:
+        stream_headers["X-COALAI-Context-Skipped"] = ",".join(ctx.context_skipped_targets)
+
     return StreamingResponse(
         _sse_generator(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "X-COALAI-Request-ID": str(ctx.request_id),
-        },
+        headers=stream_headers,
     )

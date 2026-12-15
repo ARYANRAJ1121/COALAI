@@ -84,6 +84,29 @@ tokens_per_request = Histogram(
     buckets=_TOKEN_BUCKETS,
 )
 
+# ── Context-window guard ─────────────────────────────────────────────────────
+
+context_events_total = Counter(
+    "coalai_context_events_total",
+    "Context-window guard events.",
+    ["event"],  # skipped | compacted | summary_built | summary_cache_hit | summary_failed
+)
+
+context_tokens_saved_total = Counter(
+    "coalai_context_tokens_saved_total",
+    "Estimated prompt tokens removed by context compaction (estimate, not billed usage).",
+)
+
+
+def record_context_event(event: str) -> None:
+    context_events_total.labels(event=event).inc()
+
+
+def record_context_tokens_saved(tokens: int) -> None:
+    if tokens > 0:
+        context_tokens_saved_total.inc(tokens)
+
+
 # ── Streaming metrics ─────────────────────────────────────────────────────────
 
 ttft_seconds = Histogram(

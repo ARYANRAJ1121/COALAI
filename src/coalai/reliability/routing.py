@@ -30,6 +30,7 @@ from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.observability.logging import get_logger
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
+from coalai.reliability.context import ContextCompactor
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
 
 _SECRET_PATTERNS = (
@@ -76,6 +77,14 @@ def _fits_budget(ctx: PipelineContext, target: RouteTarget) -> bool:
         output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
     )
     return worst_case is not None and worst_case <= headroom
+
+
+def _context_too_long(target: RouteTarget) -> COALAIError:
+    return COALAIError(
+        COALAIErrorType.CONTEXT_TOO_LONG,
+        f"The conversation does not fit the context window of {target.key}",
+        http_status=413,
+    )
 
 
 class _TrackedStream:
@@ -154,7 +163,9 @@ class FallbackRouter:
         registry: ProviderRegistry,
         circuit_breaker: CircuitBreaker,
         retry_policy: RetryPolicy,
+        compactor: ContextCompactor | None = None,
     ) -> None:
+        self.compactor = compactor or ContextCompactor(registry)
         self.registry = registry
         self.circuit_breaker = circuit_breaker
         self.retry_policy = retry_policy
@@ -180,9 +191,22 @@ class FallbackRouter:
         last_error: COALAIError | None = None
         attempted = False
         skipped_for_budget = False
+        skipped_for_context = False
 
         for idx, target in enumerate(targets):
             key = target.key
+
+            prepared = await self.compactor.prepare(ctx, target)
+            messages = prepared.messages
+            if messages is None:
+                skipped_for_context = True
+                ctx.context_skipped_targets.append(key)
+                log.warning("fallback_skipped_context", target=key, request_id=str(ctx.request_id))
+                last_error = _context_too_long(target)
+                continue
+            ctx.context_compacted_messages = prepared.dropped
+            ctx.context_tokens_saved = prepared.tokens_saved
+            ctx.context_summary_used = prepared.summary_used
 
             if not _fits_budget(ctx, target):
                 skipped_for_budget = True
@@ -220,7 +244,7 @@ class FallbackRouter:
                         continue
 
                     normalized_req = NormalizedRequest(
-                        messages=ctx.messages,
+                        messages=messages,
                         model=target.model,
                         stream=False,
                         request_id=ctx.request_id,
@@ -245,6 +269,7 @@ class FallbackRouter:
                     )
 
                     ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
+                    self.compactor.schedule_precompute(ctx, targets)
                     return result, target
 
             except COALAIError as exc:
@@ -261,7 +286,7 @@ class FallbackRouter:
                     request_id=str(ctx.request_id),
                 )
 
-        if not attempted and skipped_for_budget and last_error is not None:
+        if not attempted and (skipped_for_budget or skipped_for_context) and last_error is not None:
             # Nothing ran because every route would overspend the monthly cap.
             raise last_error
 
@@ -292,9 +317,22 @@ class FallbackRouter:
         last_error: COALAIError | None = None
         attempted = False
         skipped_for_budget = False
+        skipped_for_context = False
 
         for idx, target in enumerate(targets):
             key = target.key
+
+            prepared = await self.compactor.prepare(ctx, target)
+            messages = prepared.messages
+            if messages is None:
+                skipped_for_context = True
+                ctx.context_skipped_targets.append(key)
+                log.warning("fallback_skipped_context", target=key, request_id=str(ctx.request_id))
+                last_error = _context_too_long(target)
+                continue
+            ctx.context_compacted_messages = prepared.dropped
+            ctx.context_tokens_saved = prepared.tokens_saved
+            ctx.context_summary_used = prepared.summary_used
 
             if not _fits_budget(ctx, target):
                 skipped_for_budget = True
@@ -327,7 +365,7 @@ class FallbackRouter:
                 continue
 
             normalized_req = NormalizedRequest(
-                messages=ctx.messages,
+                messages=messages,
                 model=target.model,
                 stream=True,
                 request_id=ctx.request_id,
@@ -350,6 +388,7 @@ class FallbackRouter:
                     ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
                     if (first_chunk.content or first_chunk.tool_calls) and ctx.first_token_at is None:
                         ctx.first_token_at = utcnow()
+                    self.compactor.schedule_precompute(ctx, targets)
                     return _TrackedStream(first_chunk, chunk_iter, self.circuit_breaker, key, ticket)
 
                 except StopAsyncIteration:
@@ -393,7 +432,7 @@ class FallbackRouter:
                     remaining_targets=len(targets) - (idx + 1),
                 )
 
-        if not attempted and skipped_for_budget and last_error is not None:
+        if not attempted and (skipped_for_budget or skipped_for_context) and last_error is not None:
             raise last_error
 
         raise COALAIError(

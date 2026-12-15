@@ -35,6 +35,7 @@ class COALAIErrorType(StrEnum):
     BUDGET_EXCEEDED = "budget_exceeded"
     IDEMPOTENCY_CONFLICT = "idempotency_conflict"
     INVALID_REQUEST = "invalid_request"
+    CONTEXT_TOO_LONG = "context_length_exceeded"
 
     # ── Infrastructure errors ─────────────────────────────────────────────────
     # 503 — returned to the client when a critical internal operation fails
@@ -64,6 +65,7 @@ _DEFAULT_HTTP_STATUS: dict[COALAIErrorType, int] = {
     COALAIErrorType.BUDGET_EXCEEDED: 402,
     COALAIErrorType.IDEMPOTENCY_CONFLICT: 409,
     COALAIErrorType.INVALID_REQUEST: 400,
+    COALAIErrorType.CONTEXT_TOO_LONG: 413,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: 503,
     COALAIErrorType.SERVICE_UNAVAILABLE: 503,
 }
@@ -88,6 +90,7 @@ _RETRYABLE: dict[COALAIErrorType, bool] = {
     COALAIErrorType.BUDGET_EXCEEDED: False,
     COALAIErrorType.IDEMPOTENCY_CONFLICT: False,
     COALAIErrorType.INVALID_REQUEST: False,
+    COALAIErrorType.CONTEXT_TOO_LONG: False,
     COALAIErrorType.ACCOUNTING_WRITE_FAILED: False,
     COALAIErrorType.SERVICE_UNAVAILABLE: False,
 }

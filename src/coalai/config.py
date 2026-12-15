@@ -110,6 +110,28 @@ class Settings(BaseSettings):
     # uses its trace-id rather than generating a fresh one.
     traceparent_propagation_enabled: bool = True
 
+    # ── Context-window guard (fallback routing) ───────────────────────────────
+    # When a conversation does not fit a fallback model's window: skip that model (default),
+    # or, if compaction is enabled, drop the oldest turns so the call can still go through.
+    context_compaction_enabled: bool = False
+    context_keep_recent_messages: int = 6
+    # Rolling summary of the dropped turns (needs compaction on). Summaries contain user
+    # content and are kept in Redis for context_summary_ttl_seconds. The summarizer must be
+    # a zero-cost target such as Ollama.
+    context_summary_enabled: bool = False
+    context_summarizer_target: str = "ollama:llama3.2:3b"
+    context_summary_ttl_seconds: int = 86400
+    context_summary_block: int = 8  # dropped turns move in blocks, keeping the prefix stable
+    context_summary_timeout_seconds: float = 15.0
+    context_summary_max_input_chars: int = 12000
+    # Start summarizing in the background once a chat uses this share of the smallest window.
+    context_precompute_ratio: float = 0.6
+    # Real context size of the Ollama server (OLLAMA_CONTEXT_LENGTH). Ollama's own default is
+    # small (4096 in its FAQ), far below the model's maximum, so never assume 128k.
+    ollama_context_length: int = 4096
+    # Extra or overriding windows, keyed like "ollama:llama3.2:3b" (JSON in the environment).
+    context_windows: dict[str, int] = {}
+
     @model_validator(mode="after")
     def load_connection_urls_from_secret_files(self) -> Settings:
         """Allow orchestrators to mount secret URLs as files instead of env vars."""

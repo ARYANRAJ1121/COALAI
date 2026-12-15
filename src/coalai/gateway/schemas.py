@@ -116,6 +116,10 @@ class COALAIResponseExtension(BaseModel):
     total_latency_ms: float
     ttft_ms: float | None  # Time-to-first-token; None for non-streaming
     routing_reason: str | None = None
+    context_compacted_messages: int = 0
+    context_tokens_saved: int = 0
+    context_summary_used: bool = False
+    context_skipped_targets: list[str] = []
 
 
 class ChatCompletionResponseMessage(BaseModel):
