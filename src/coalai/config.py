@@ -158,6 +158,11 @@ class Settings(BaseSettings):
     accounting_pending_ttl_minutes: int = 10
     # How often this process sweeps stale PENDING rows (seconds). 0 disables the sweep.
     accounting_reconcile_interval_seconds: float = 300.0
+    # Fold ledger rows older than this many days into monthly totals. 0 keeps everything.
+    # The current month is never touched. 90 is a sensible value for a small database.
+    ledger_retention_days: int = 0
+    ledger_retention_interval_seconds: float = 86400.0
+    ledger_retention_batch_size: int = 5000
 
     @field_validator("groq_api_key", "anthropic_api_key", "openrouter_api_key")
     @classmethod

@@ -39,6 +39,7 @@ from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker
 from coalai.reliability.retry import RetryPolicy
 from coalai.accounting.recovery import run_reconciliation_loop
+from coalai.accounting.retention import run_retention_loop
 from coalai.reliability.routing import FallbackRouter
 
 log = get_logger(__name__)
@@ -226,6 +227,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             run_reconciliation_loop(settings.accounting_reconcile_interval_seconds, reconcile_stop)
         )
 
+    # Fold old ledger rows into monthly totals so the table stops growing forever.
+    retention_stop = asyncio.Event()
+    retention_task: asyncio.Task[None] | None = None
+    if settings.ledger_retention_days > 0:
+        retention_task = asyncio.create_task(
+            run_retention_loop(settings.ledger_retention_interval_seconds, retention_stop)
+        )
+
     try:
         yield  # Application is running
     finally:
@@ -235,6 +244,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         reconcile_stop.set()
         if reconcile_task is not None:
             await reconcile_task
+        retention_stop.set()
+        if retention_task is not None:
+            await retention_task
         app.state.shutting_down = True
         condition: asyncio.Condition = app.state.request_condition
         try:

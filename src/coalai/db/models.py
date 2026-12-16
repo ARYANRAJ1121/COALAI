@@ -14,10 +14,12 @@ Naming conventions:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -165,6 +167,29 @@ class AccountingLedger(Base):
         # Serves the monthly budget sum: one tenant, one month.
         Index("ix_accounting_ledger_tenant_created", "tenant_id", "created_at"),
     )
+
+
+class AccountingMonthlyRollup(Base):
+    """
+    Monthly totals for ledger rows removed by retention. One row per tenant, month,
+    provider and model; empty strings stand for an unknown provider or model.
+    """
+
+    __tablename__ = "accounting_monthly_rollup"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.tenant_id", ondelete="RESTRICT"), primary_key=True
+    )
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(100), primary_key=True, default="")
+    model_id: Mapped[str] = mapped_column(String(255), primary_key=True, default="")
+    requests: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    cost_usd: Mapped[float] = mapped_column(Numeric(14, 8), nullable=False, default=0)
+    # Requests whose price was unknown; their cost is not included in cost_usd.
+    unknown_cost_requests: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    cache_hits: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class Budget(Base):
