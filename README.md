@@ -12,7 +12,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688)
 ![OpenAI compatible](https://img.shields.io/badge/API-OpenAI--compatible-151A17)
-![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![License: All rights reserved](https://img.shields.io/badge/license-all%20rights%20reserved-red)
 
 </div>
 
@@ -431,4 +431,4 @@ pytest tests/integration/ -m integration -v
 
 ## License
 
-MIT © [Aryan Raj](https://github.com/ARYANRAJ1121)
+All rights reserved. © 2026 [Aryan Raj](https://github.com/ARYANRAJ1121). The source is visible for reading and evaluation only. Copying, modifying, redistributing or running it as a service requires written permission. See [LICENSE](LICENSE).
