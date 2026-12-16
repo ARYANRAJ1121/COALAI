@@ -88,8 +88,15 @@ def compute_cache_key(
 
 
 def is_cacheable(ctx: PipelineContext) -> bool:
-    """Allow only deterministic, non-streaming requests into the response cache."""
-    return not ctx.stream and (ctx.seed is not None or ctx.temperature == 0.0)
+    """
+    Allow non-streaming requests into the response cache when they are deterministic
+    (seed set or temperature 0), or when the caller opted in with X-COALAI-Cache: any.
+    An opted-in request gets the same stored answer for an identical prompt, even at
+    temperature > 0, and the response says so with X-COALAI-Cache: hit.
+    """
+    if ctx.stream:
+        return False
+    return ctx.cache_opt_in or ctx.seed is not None or ctx.temperature == 0.0
 
 
 def cache_key_for_request(

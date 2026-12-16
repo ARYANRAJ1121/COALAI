@@ -248,6 +248,8 @@ class PipelineContext:
 
     # ── Set by cache module ──────────────────────────────────────────────────
     exact_cache_hit: bool = False
+    # Client sent X-COALAI-Cache: any, so sampled (temperature > 0) answers may be cached.
+    cache_opt_in: bool = False
 
     # ── Set by accounting module ──────────────────────────────────────────────
     # v0.3 Option A: accounting_status is None only if the request returned 503

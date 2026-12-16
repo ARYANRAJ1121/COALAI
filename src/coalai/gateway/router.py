@@ -333,6 +333,7 @@ async def chat_completions(
 
         # Stage 1: Build pipeline context
         ctx = pipeline.build_context(req, traceparent=request.headers.get("traceparent"))
+        ctx.cache_opt_in = request.headers.get("x-coalai-cache", "").strip().lower() == "any"
 
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
@@ -600,7 +601,12 @@ async def _handle_buffered(
     )
     response_body = response.model_dump()
     await pipeline.finalize_idempotency(ctx, response_body=response_body)
-    return JSONResponse(content=response_body, status_code=200)
+    cache_header = (
+        {"X-COALAI-Cache": "hit" if ctx.exact_cache_hit else "miss"}
+        if cache_key is not None
+        else None
+    )
+    return JSONResponse(content=response_body, status_code=200, headers=cache_header)
 
 
 async def _handle_streaming(

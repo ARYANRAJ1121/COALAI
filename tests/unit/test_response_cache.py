@@ -158,3 +158,27 @@ def test_estimated_cost_uses_pricing_and_cache_hits_cost_zero() -> None:
     ctx.exact_cache_hit = False
     ctx.result = replace(ctx.result, model_used="unknown-cloud-model")
     assert ctx.estimated_cost_usd is None
+
+
+def test_opt_in_header_allows_sampled_requests_but_never_streams() -> None:
+    sampled = _context()
+    sampled.temperature = 0.7
+    assert not response_cache.is_cacheable(sampled)
+    sampled.cache_opt_in = True
+    assert response_cache.is_cacheable(sampled)
+    streaming = _context(stream=True)
+    streaming.cache_opt_in = True
+    assert not response_cache.is_cacheable(streaming)
+
+
+def test_opted_in_key_still_depends_on_temperature_and_tenant() -> None:
+    a = _context()
+    a.temperature = 0.7
+    a.cache_opt_in = True
+    b = _context()
+    b.temperature = 1.0
+    b.cache_opt_in = True
+    targets = [{"provider": "ollama", "model": "llama3.2:3b"}]
+    key_a = response_cache.cache_key_for_request(a, model="llama3.2:3b", route_targets=targets)
+    key_b = response_cache.cache_key_for_request(b, model="llama3.2:3b", route_targets=targets)
+    assert key_a != key_b
