@@ -18,6 +18,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 
+from coalai.accounting import reservation as budget_reservation
 from coalai.accounting.cost import calculate_cost
 from coalai.config import settings
 from coalai.models.contracts import (
@@ -80,6 +81,32 @@ def _fits_budget(ctx: PipelineContext, target: RouteTarget) -> bool:
         output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
     )
     return worst_case is not None and worst_case <= headroom
+
+
+def _worst_case_cost(ctx: PipelineContext, target: RouteTarget) -> float | None:
+    return calculate_cost(
+        target.provider_id,
+        target.model,
+        input_tokens=_estimate_input_tokens(ctx),
+        output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
+    )
+
+
+async def _reserve_budget(ctx: PipelineContext, target: RouteTarget, ttl_seconds: float) -> bool:
+    """Hold this call's worst-case cost against the tenant's headroom. True if no cap applies."""
+    if ctx.budget_headroom_usd is None or ctx.tenant_context is None:
+        return True
+    cost = _worst_case_cost(ctx, target)
+    if cost is None or cost <= 0:
+        return True
+    return await budget_reservation.reserve(
+        ctx.tenant_context.tenant_id, ctx.request_id, cost, ctx.budget_headroom_usd, ttl_seconds=ttl_seconds
+    )
+
+
+async def _release_budget(ctx: PipelineContext) -> None:
+    if ctx.budget_headroom_usd is not None and ctx.tenant_context is not None:
+        await budget_reservation.release(ctx.tenant_context.tenant_id, ctx.request_id)
 
 
 def _context_too_long(target: RouteTarget) -> COALAIError:
@@ -180,6 +207,19 @@ class FallbackRouter:
         *,
         timeout_seconds: float,
     ) -> tuple[ExecutionResult, RouteTarget]:
+        """Run the fallback loop, then release this request's budget reservation."""
+        try:
+            return await self._execute(ctx, targets, timeout_seconds=timeout_seconds)
+        finally:
+            await _release_budget(ctx)
+
+    async def _execute(
+        self,
+        ctx: PipelineContext,
+        targets: list[RouteTarget],
+        *,
+        timeout_seconds: float,
+    ) -> tuple[ExecutionResult, RouteTarget]:
         """
         Execute a non-streaming completion against the first available target.
         Returns the ExecutionResult and the target that succeeded.
@@ -219,6 +259,15 @@ class FallbackRouter:
                     headroom_usd=ctx.budget_headroom_usd,
                     request_id=str(ctx.request_id),
                 )
+                last_error = COALAIError(
+                    COALAIErrorType.BUDGET_EXCEEDED,
+                    f"Target {key} would exceed the remaining monthly budget",
+                    http_status=402,
+                )
+                continue
+            if not await _reserve_budget(ctx, target, timeout_seconds + 30):
+                skipped_for_budget = True
+                log.warning("fallback_skipped_budget_reserved", target=key, request_id=str(ctx.request_id))
                 last_error = COALAIError(
                     COALAIErrorType.BUDGET_EXCEEDED,
                     f"Target {key} would exceed the remaining monthly budget",
@@ -306,6 +355,20 @@ class FallbackRouter:
         *,
         timeout_seconds: float,
     ) -> AsyncIterator[NormalizedChunk]:
+        """Open a stream. The reservation stays held while the stream runs and ends by its TTL."""
+        try:
+            return await self._stream(ctx, targets, timeout_seconds=timeout_seconds)
+        except BaseException:
+            await _release_budget(ctx)
+            raise
+
+    async def _stream(
+        self,
+        ctx: PipelineContext,
+        targets: list[RouteTarget],
+        *,
+        timeout_seconds: float,
+    ) -> AsyncIterator[NormalizedChunk]:
         """
         Execute streaming with fallback allowed strictly before the first chunk is emitted.
         Once the first chunk is emitted, streaming is committed to that target.
@@ -345,6 +408,14 @@ class FallbackRouter:
                     headroom_usd=ctx.budget_headroom_usd,
                     request_id=str(ctx.request_id),
                 )
+                last_error = COALAIError(
+                    COALAIErrorType.BUDGET_EXCEEDED,
+                    f"Target {key} would exceed the remaining monthly budget",
+                    http_status=402,
+                )
+                continue
+            if not await _reserve_budget(ctx, target, timeout_seconds + 30):
+                skipped_for_budget = True
                 last_error = COALAIError(
                     COALAIErrorType.BUDGET_EXCEEDED,
                     f"Target {key} would exceed the remaining monthly budget",
