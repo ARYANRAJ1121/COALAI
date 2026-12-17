@@ -110,7 +110,8 @@ async def _reserve_budget(ctx: PipelineContext, target: RouteTarget, ttl_seconds
     )
 
 
-async def _release_budget(ctx: PipelineContext) -> None:
+async def release_budget(ctx: PipelineContext) -> None:
+    """Give back this request's budget hold. Safe to call twice, and when Redis is down."""
     if ctx.budget_headroom_usd is not None and ctx.tenant_context is not None:
         await budget_reservation.release(ctx.tenant_context.tenant_id, ctx.request_id)
 
@@ -217,7 +218,7 @@ class FallbackRouter:
         try:
             return await self._execute(ctx, targets, timeout_seconds=timeout_seconds)
         finally:
-            await _release_budget(ctx)
+            await release_budget(ctx)
 
     async def _execute(
         self,
@@ -367,11 +368,11 @@ class FallbackRouter:
         *,
         timeout_seconds: float,
     ) -> AsyncIterator[NormalizedChunk]:
-        """Open a stream. The reservation stays held while the stream runs and ends by its TTL."""
+        """Open a stream. The gateway releases the reservation when the stream ends (TTL is the backstop)."""
         try:
             return await self._stream(ctx, targets, timeout_seconds=timeout_seconds)
         except BaseException:
-            await _release_budget(ctx)
+            await release_budget(ctx)
             raise
 
     async def _stream(

@@ -70,7 +70,7 @@ from coalai.observability.metrics import (
 from coalai.providers.ollama import OllamaProvider
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.retry import RetryPolicy
-from coalai.reliability.routing import FallbackRouter
+from coalai.reliability.routing import FallbackRouter, release_budget
 
 log = get_logger(__name__)
 
@@ -648,6 +648,7 @@ async def _handle_streaming(
             except Exception as exc:  # noqa: BLE001 - preserve the accounting failure/cancellation
                 log.warning("provider_stream_close_failed", request_id=str(ctx.request_id), error=str(exc))
         ctx.first_token_at = None  # The prefetched chunk was never delivered to the client.
+        await release_budget(ctx)
         raise
 
     selected_model = ctx.selected_model or model
@@ -736,6 +737,8 @@ async def _handle_streaming(
                     error=str(exc),
                 )
             finally:
+                # After the ledger row is confirmed, so spend is never uncounted in between.
+                await release_budget(ctx)
                 _finalize_request(ctx, status=outcome)
 
     stream_headers = {
