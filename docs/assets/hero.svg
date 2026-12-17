@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="COALAI: one endpoint in front of every model">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0d0c"/>
+      <stop offset="1" stop-color="#101814"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#10a37f" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#10a37f"/>
+      <stop offset="1" stop-color="#10a37f" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity="0.045"/>
+    </pattern>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#10a37f" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#10a37f" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="typeclip">
+      <rect x="70" y="196" height="44" width="0">
+        <animate attributeName="width" values="0;560;560;0;0" keyTimes="0;0.32;0.86;0.93;1" dur="9s" repeatCount="indefinite"/>
+      </rect>
+    </clipPath>
+    <path id="pIn" d="M650,185 L846,185"/>
+    <path id="p1" d="M914,185 C960,185 968,95 1012,95"/>
+    <path id="p2" d="M914,185 C960,185 968,155 1012,155"/>
+    <path id="p3" d="M914,185 C960,185 968,215 1012,215"/>
+    <path id="p4" d="M914,185 C960,185 968,275 1012,275"/>
+  </defs>
+
+  <rect width="1200" height="360" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="22" fill="url(#grid)"/>
+  <circle cx="880" cy="185" r="190" fill="url(#halo)">
+    <animate attributeName="opacity" values="0.55;1;0.55" dur="4s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- wordmark -->
+  <text x="66" y="158" fill="#ffffff" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="88" font-weight="700" letter-spacing="-2">COALAI</text>
+  <text x="72" y="70" fill="#10a37f" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" letter-spacing="4">COST-OPTIMIZED AI INFRASTRUCTURE</text>
+
+  <!-- typed tagline -->
+  <g clip-path="url(#typeclip)">
+    <text x="72" y="228" fill="#e8ece9" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28">One endpoint in front of every model.</text>
+  </g>
+  <text x="72" y="276" fill="#7d8a84" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">Budgets. Failover. An audit trail for every request.</text>
+  <text x="72" y="316" fill="#10a37f" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">POST /v1/chat/completions
+    <animate attributeName="opacity" values="1;1;0.45;1" keyTimes="0;0.5;0.75;1" dur="3s" repeatCount="indefinite"/>
+  </text>
+
+  <!-- incoming request line -->
+  <use href="#pIn" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2" fill="none" stroke-dasharray="3 7"/>
+  <circle r="5" fill="#ffffff">
+    <animateMotion dur="2.4s" repeatCount="indefinite" rotate="auto"><mpath href="#pIn"/></animateMotion>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.1;0.85;1" dur="2.4s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- hub -->
+  <circle cx="880" cy="185" r="34" fill="#0d1512" stroke="#10a37f" stroke-width="2"/>
+  <circle cx="880" cy="185" r="34" fill="none" stroke="#10a37f" stroke-width="2">
+    <animate attributeName="r" values="34;62" dur="2.4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.6;0" dur="2.4s" repeatCount="indefinite"/>
+  </circle>
+  <text x="880" y="190" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700">COALAI</text>
+
+  <!-- provider lines -->
+  <use href="#p1" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" fill="none"/>
+  <use href="#p2" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" fill="none"/>
+  <use href="#p3" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" fill="none"/>
+  <use href="#p4" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" fill="none" stroke-dasharray="4 6"/>
+
+  <!-- outgoing pulses, one provider at a time -->
+  <circle r="4.5" fill="#10a37f">
+    <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.0;0.14;1" calcMode="linear"><mpath href="#p1"/></animateMotion>
+    <animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;0.01;0.13;0.14;1" dur="9s" repeatCount="indefinite"/>
+  </circle>
+  <circle r="4.5" fill="#10a37f">
+    <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.25;0.39;1" calcMode="linear"><mpath href="#p2"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.25;0.26;0.38;0.39;1" dur="9s" repeatCount="indefinite"/>
+  </circle>
+  <circle r="4.5" fill="#10a37f">
+    <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.5;0.64;1" calcMode="linear"><mpath href="#p3"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.5;0.51;0.63;0.64;1" dur="9s" repeatCount="indefinite"/>
+  </circle>
+  <circle r="4.5" fill="#6b7a73">
+    <animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.75;0.89;1" calcMode="linear"><mpath href="#p4"/></animateMotion>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.75;0.76;0.88;0.89;1" dur="9s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- providers -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15">
+    <rect x="1012" y="78" width="150" height="34" rx="17" fill="#0d1512" stroke="#ffffff" stroke-opacity="0.22"/>
+    <text x="1087" y="100" text-anchor="middle" fill="#e8ece9">Ollama</text>
+    <rect x="1012" y="138" width="150" height="34" rx="17" fill="#0d1512" stroke="#ffffff" stroke-opacity="0.22"/>
+    <text x="1087" y="160" text-anchor="middle" fill="#e8ece9">Groq</text>
+    <rect x="1012" y="198" width="150" height="34" rx="17" fill="#0d1512" stroke="#ffffff" stroke-opacity="0.22"/>
+    <text x="1087" y="220" text-anchor="middle" fill="#e8ece9">OpenRouter</text>
+    <rect x="1012" y="258" width="150" height="34" rx="17" fill="#0d1512" stroke="#ffffff" stroke-opacity="0.22" stroke-dasharray="4 4"/>
+    <text x="1087" y="280" text-anchor="middle" fill="#9aa7a0">Anthropic</text>
+  </g>
+
+  <!-- sweeping beam along the bottom -->
+  <rect x="0" y="346" width="1200" height="2" fill="#ffffff" fill-opacity="0.06"/>
+  <rect x="-300" y="345" width="300" height="3" fill="url(#beam)">
+    <animate attributeName="x" values="-300;1200" dur="5s" repeatCount="indefinite"/>
+  </rect>
+</svg>

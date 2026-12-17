@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 250" width="1200" height="250" role="img" aria-label="A request passes through authentication, rate limit, idempotency, model policy, cache, budget, routing and the ledger">
+  <style>
+    .node{fill:#0d1512;stroke:#ffffff;stroke-opacity:.2;stroke-width:1.5}
+    .t{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:#e8ece9;font-size:14px;font-weight:600;text-anchor:middle}
+    .s{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:#7d8a84;font-size:11.5px;text-anchor:middle}
+    .n{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#10a37f;font-size:11px;text-anchor:middle}
+    .tag{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;text-anchor:middle}
+    .lit{animation:lit 9.0s linear infinite}
+    @keyframes lit{0%{stroke:#10a37f;stroke-opacity:1;fill:#11302a}9%{stroke:#10a37f;stroke-opacity:1;fill:#11302a}18%,100%{stroke:#ffffff;stroke-opacity:.2;fill:#0d1512}}
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b0d0c"/><stop offset="1" stop-color="#101814"/></linearGradient>
+    <path id="rail" d="M68.0,120 L1132.0,120"/>
+  </defs>
+  <rect width="1200" height="250" rx="20" fill="url(#bg)"/>
+  <text x="600" y="40" class="s" style="font-size:14px;letter-spacing:3px;fill:#10a37f">EVERY REQUEST, IN THIS ORDER</text>
+  <use href="#rail" stroke="#ffffff" stroke-opacity=".12" stroke-width="2" stroke-dasharray="3 7" fill="none"/>
+
+  <rect class="node lit" style="animation-delay:0.00s" x="20.0" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="68.0" y="124">Client</text>
+  <text class="s" x="68.0" y="174">your app</text>
+  <rect class="node lit" style="animation-delay:1.00s" x="138.2" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="186.2" y="124">Auth</text>
+  <text class="s" x="186.2" y="174">key lookup</text>
+  <text class="n" x="186.2" y="78">1</text>
+  <rect class="node lit" style="animation-delay:2.00s" x="256.4" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="304.4" y="124">Rate limit</text>
+  <text class="s" x="304.4" y="174">RPM and RPD</text>
+  <text class="n" x="304.4" y="78">2</text>
+  <rect class="node lit" style="animation-delay:3.00s" x="374.7" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="422.7" y="124">Idempotency</text>
+  <text class="s" x="422.7" y="174">safe retries</text>
+  <text class="n" x="422.7" y="78">3</text>
+  <rect class="node lit" style="animation-delay:4.00s" x="492.9" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="540.9" y="124">Model policy</text>
+  <text class="s" x="540.9" y="174">allowlist</text>
+  <text class="n" x="540.9" y="78">4</text>
+  <rect class="node lit" style="animation-delay:5.00s" x="611.1" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="659.1" y="124">Cache</text>
+  <text class="s" x="659.1" y="174">exact match</text>
+  <text class="n" x="659.1" y="78">5</text>
+  <rect class="node lit" style="animation-delay:6.00s" x="729.3" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="777.3" y="124">Budget</text>
+  <text class="s" x="777.3" y="174">402 at the cap</text>
+  <text class="n" x="777.3" y="78">6</text>
+  <rect class="node lit" style="animation-delay:7.00s" x="847.6" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="895.6" y="124">Route</text>
+  <text class="s" x="895.6" y="174">circuit breakers</text>
+  <text class="n" x="895.6" y="78">7</text>
+  <rect class="node lit" style="animation-delay:8.00s" x="965.8" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="1013.8" y="124">Ledger</text>
+  <text class="s" x="1013.8" y="174">two-phase</text>
+  <text class="n" x="1013.8" y="78">8</text>
+  <rect class="node lit" style="animation-delay:9.00s" x="1084.0" y="92" width="96" height="56" rx="12"/>
+  <text class="t" x="1132.0" y="124">Response</text>
+  <text class="s" x="1132.0" y="174">+ coalai block</text>
+  <text class="tag" x="304.4" y="196" fill="#f59e0b" style="fill:#f59e0b">fails closed</text>
+  <text class="tag" x="659.1" y="196" style="fill:#7dd3fc">fails open</text>
+  <circle r="6" fill="#ffffff">
+    <animateMotion dur="9.0s" repeatCount="indefinite"><mpath href="#rail"/></animateMotion>
+  </circle>
+  <circle r="14" fill="#10a37f" fill-opacity=".25">
+    <animateMotion dur="9.0s" repeatCount="indefinite"><mpath href="#rail"/></animateMotion>
+  </circle>
+  <text x="600" y="232" class="s">Rate limiting refuses when Redis is down. The cache is skipped when Redis is down.</text>
+</svg>

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="When the first provider times out its circuit opens and the request is answered by the next provider">
+  <style>
+    .f{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+    .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .box{fill:#0d1512;stroke:#ffffff;stroke-opacity:.22;stroke-width:1.5}
+    .bad{animation:bad 9s linear infinite}
+    .good{animation:good 9s linear infinite}
+    .failtxt{animation:failtxt 9s linear infinite;opacity:0}
+    .oktxt{animation:oktxt 9s linear infinite;opacity:0}
+    .reason{animation:reason 9s linear infinite;opacity:0}
+    @keyframes bad{0%,24%{stroke:#ffffff;stroke-opacity:.22;fill:#0d1512}27%,70%{stroke:#ef4444;stroke-opacity:1;fill:#2a1111}74%,100%{stroke:#ffffff;stroke-opacity:.22;fill:#0d1512}}
+    @keyframes good{0%,44%{stroke:#ffffff;stroke-opacity:.22;fill:#0d1512}47%,70%{stroke:#10a37f;stroke-opacity:1;fill:#11302a}74%,100%{stroke:#ffffff;stroke-opacity:.22;fill:#0d1512}}
+    @keyframes failtxt{0%,24%{opacity:0}27%,70%{opacity:1}74%,100%{opacity:0}}
+    @keyframes oktxt{0%,44%{opacity:0}47%,70%{opacity:1}74%,100%{opacity:0}}
+    @keyframes reason{0%,52%{opacity:0}56%,92%{opacity:1}97%,100%{opacity:0}}
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b0d0c"/><stop offset="1" stop-color="#101814"/></linearGradient>
+    <path id="a" d="M215,150 L400,150"/>
+    <path id="b" d="M600,150 C750,150 760,75 900,75"/>
+    <path id="c" d="M600,150 C750,150 760,165 900,165"/>
+    <path id="d" d="M900,165 C760,165 750,150 600,150 L215,150"/>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <text x="600" y="38" text-anchor="middle" class="f" style="font-size:14px;letter-spacing:3px;fill:#10a37f">WHEN A PROVIDER FAILS</text>
+
+  <rect class="box" x="40" y="110" width="175" height="80" rx="14"/>
+  <text x="127" y="146" text-anchor="middle" class="f" style="font-size:18px;font-weight:600;fill:#e8ece9">Your app</text>
+  <text x="127" y="168" text-anchor="middle" class="m" style="font-size:12px;fill:#7d8a84">OpenAI SDK</text>
+
+  <rect class="box" x="400" y="100" width="200" height="100" rx="14" style="stroke:#10a37f;stroke-opacity:.8"/>
+  <text x="500" y="144" text-anchor="middle" class="f" style="font-size:20px;font-weight:700;fill:#ffffff">COALAI</text>
+  <text x="500" y="168" text-anchor="middle" class="m" style="font-size:12px;fill:#7d8a84">circuit breakers</text>
+
+  <rect class="box bad" x="900" y="40" width="250" height="70" rx="14"/>
+  <text x="1025" y="70" text-anchor="middle" class="f" style="font-size:17px;font-weight:600;fill:#e8ece9">Ollama</text>
+  <text x="1025" y="92" text-anchor="middle" class="m" style="font-size:12px;fill:#7d8a84">local, $0.00</text>
+  <text x="1025" y="30" text-anchor="middle" class="m failtxt" style="font-size:12px;fill:#ef4444">timeout, circuit opens</text>
+
+  <rect class="box good" x="900" y="130" width="250" height="70" rx="14"/>
+  <text x="1025" y="160" text-anchor="middle" class="f" style="font-size:17px;font-weight:600;fill:#e8ece9">Groq</text>
+  <text x="1025" y="182" text-anchor="middle" class="m" style="font-size:12px;fill:#7d8a84">cloud fallback</text>
+  <text x="1025" y="216" text-anchor="middle" class="m oktxt" style="font-size:12px;fill:#10a37f">200 OK</text>
+
+  <rect class="box" x="900" y="230" width="250" height="60" rx="14" style="stroke-dasharray:5 5;stroke-opacity:.14"/>
+  <text x="1025" y="266" text-anchor="middle" class="f" style="font-size:16px;fill:#5b6862">OpenRouter, held in reserve</text>
+
+  <use href="#a" stroke="#ffffff" stroke-opacity=".14" stroke-width="2" fill="none"/>
+  <use href="#b" stroke="#ffffff" stroke-opacity=".14" stroke-width="2" fill="none"/>
+  <use href="#c" stroke="#ffffff" stroke-opacity=".14" stroke-width="2" fill="none"/>
+
+  <circle r="6" fill="#ffffff"><animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.02;0.12;1"><mpath href="#a"/></animateMotion><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.02;0.03;0.11;0.12;1" dur="9s" repeatCount="indefinite"/></circle>
+  <circle r="6" fill="#ffffff"><animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.13;0.25;1"><mpath href="#b"/></animateMotion><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.13;0.14;0.24;0.25;1" dur="9s" repeatCount="indefinite"/></circle>
+  <circle r="6" fill="#ffffff"><animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.30;0.44;1"><mpath href="#c"/></animateMotion><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.30;0.31;0.43;0.44;1" dur="9s" repeatCount="indefinite"/></circle>
+  <circle r="6" fill="#10a37f"><animateMotion dur="9s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.50;0.70;1"><mpath href="#d"/></animateMotion><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.50;0.51;0.69;0.70;1" dur="9s" repeatCount="indefinite"/></circle>
+
+  <text x="127" y="236" text-anchor="middle" class="m reason" style="font-size:13px;fill:#10a37f">answer received</text>
+  <text x="500" y="262" text-anchor="middle" class="m reason" style="font-size:13px;fill:#e8ece9">coalai.routing_reason: fallback_groq</text>
+  <text x="500" y="284" text-anchor="middle" class="m reason" style="font-size:13px;fill:#7d8a84">fallback_triggered: true</text>
+</svg>
