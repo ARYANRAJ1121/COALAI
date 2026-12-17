@@ -32,8 +32,13 @@ from coalai.models.errors import COALAIError, COALAIErrorType
 from coalai.observability.logging import get_logger
 from coalai.providers.registry import ProviderRegistry, RouteTarget
 from coalai.reliability.circuit_breaker import CircuitBreaker, DistributedTicket
-from coalai.reliability.context import ContextCompactor, estimate_tokens
+from coalai.reliability.context import (
+    _MESSAGE_OVERHEAD,
+    ContextCompactor,
+    estimate_tokens,
+)
 from coalai.reliability.retry import RetryPolicy, retry_with_backoff
+from coalai.reliability.tokens import calibrator, request_chars
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(bearer\s+)[^\s'\"\\]+"),
@@ -57,11 +62,12 @@ log = get_logger(__name__)
 DEFAULT_OUTPUT_TOKEN_ESTIMATE = 4096
 
 
-def _estimate_input_tokens(ctx: PipelineContext) -> int:
+def _estimate_input_tokens(ctx: PipelineContext, target: RouteTarget | None = None) -> int:
     """Upper-bound token estimate: message text, tool calls and tool definitions."""
-    tokens = estimate_tokens(ctx.messages)
+    cpt = calibrator.chars_per_token(target.key if target else None)
+    tokens = estimate_tokens(ctx.messages, cpt)
     if ctx.tools:
-        tokens += len(json.dumps(ctx.tools, default=str)) // 3 + 1
+        tokens += int(len(json.dumps(ctx.tools, default=str)) / cpt) + 1
     return tokens
 
 
@@ -77,7 +83,7 @@ def _fits_budget(ctx: PipelineContext, target: RouteTarget) -> bool:
     worst_case = calculate_cost(
         target.provider_id,
         target.model,
-        input_tokens=_estimate_input_tokens(ctx),
+        input_tokens=_estimate_input_tokens(ctx, target),
         output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
     )
     return worst_case is not None and worst_case <= headroom
@@ -87,7 +93,7 @@ def _worst_case_cost(ctx: PipelineContext, target: RouteTarget) -> float | None:
     return calculate_cost(
         target.provider_id,
         target.model,
-        input_tokens=_estimate_input_tokens(ctx),
+        input_tokens=_estimate_input_tokens(ctx, target),
         output_tokens=ctx.max_tokens or DEFAULT_OUTPUT_TOKEN_ESTIMATE,
     )
 
@@ -321,6 +327,12 @@ class FallbackRouter:
                     )
 
                     ctx.routing_reason = "primary_target" if idx == 0 else f"fallback_{target.provider_id}:{target.model}"
+                    calibrator.observe(
+                        key,
+                        request_chars(messages, ctx.tools),
+                        result.input_tokens,
+                        overhead_tokens=_MESSAGE_OVERHEAD * len(messages),
+                    )
                     self.compactor.schedule_precompute(ctx, targets)
                     return result, target
 

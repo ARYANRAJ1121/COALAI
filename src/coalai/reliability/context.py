@@ -45,6 +45,7 @@ from coalai.config import settings
 from coalai.models.contracts import Message, NormalizedRequest
 from coalai.observability.logging import get_logger
 from coalai.providers.registry import RouteTarget
+from coalai.reliability.tokens import DEFAULT_CHARS_PER_TOKEN, calibrator, message_chars
 
 if TYPE_CHECKING:
     from coalai.models.contracts import PipelineContext
@@ -89,15 +90,13 @@ def context_window_for(target: RouteTarget) -> int | None:
     return DEFAULT_CONTEXT_WINDOWS.get(target.key)
 
 
-def estimate_message_tokens(message: Message) -> int:
-    chars = len(str(message.content or ""))
-    if message.tool_calls:
-        chars += len(json.dumps(message.tool_calls, default=str))
-    return chars // 3 + 1 + _MESSAGE_OVERHEAD
+def estimate_message_tokens(message: Message, cpt: float = DEFAULT_CHARS_PER_TOKEN) -> int:
+    """Token estimate from text length. cpt is characters per token (learned per model)."""
+    return int(message_chars(message) / cpt) + 1 + _MESSAGE_OVERHEAD
 
 
-def estimate_tokens(messages: list[Message]) -> int:
-    return sum(estimate_message_tokens(m) for m in messages)
+def estimate_tokens(messages: list[Message], cpt: float = DEFAULT_CHARS_PER_TOKEN) -> int:
+    return sum(estimate_message_tokens(m, cpt) for m in messages)
 
 
 def input_limit(window: int, max_tokens: int | None) -> int:
@@ -122,6 +121,7 @@ def plan_compaction(
     *,
     block: int = 1,
     reserve_tokens: int = 0,
+    cpt: float = DEFAULT_CHARS_PER_TOKEN,
 ) -> CompactionPlan | None:
     """
     Decide which turns to drop so the conversation fits limit_tokens.
@@ -136,13 +136,13 @@ def plan_compaction(
     rest = [m for m in messages if m.role != "system"]
     if not rest:
         return None
-    budget = limit_tokens - reserve_tokens - estimate_tokens(system)
+    budget = limit_tokens - reserve_tokens - estimate_tokens(system, cpt)
     if budget <= 0:
         return None
 
     for keep in range(min(max(keep_recent, 1), len(rest)), 0, -1):
         start = len(rest) - keep
-        if estimate_tokens(rest[start:]) > budget:
+        if estimate_tokens(rest[start:], cpt) > budget:
             continue
         if block > 1 and start > 0:
             start = min(-(-start // block) * block, len(rest) - 1)
@@ -337,7 +337,8 @@ class ContextCompactor:
             record_context_tokens_saved,
         )
 
-        before = estimate_tokens(ctx.messages)
+        cpt = calibrator.chars_per_token(target.key)
+        before = estimate_tokens(ctx.messages, cpt)
         window = context_window_for(target)
         if window is None:
             return PreparedMessages(ctx.messages, 0, before, before)
@@ -355,6 +356,7 @@ class ContextCompactor:
             settings.context_keep_recent_messages,
             block=settings.context_summary_block if use_summary else 1,
             reserve_tokens=SUMMARY_RESERVE_TOKENS if use_summary else _MESSAGE_OVERHEAD + 40,
+            cpt=cpt,
         )
         if plan is None:
             record_context_event("skipped")
@@ -365,14 +367,14 @@ class ContextCompactor:
             summary, how = await self.summary_for(plan.dropped, generate=True)
             record_context_event({"hit": "summary_cache_hit", "built": "summary_built", "failed": "summary_failed"}.get(how, "compacted"))
         out = build_messages(plan, summary)
-        if estimate_tokens(out) > limit:
+        if estimate_tokens(out, cpt) > limit:
             summary = None
             out = build_messages(plan, None)
-        if estimate_tokens(out) > limit:
+        if estimate_tokens(out, cpt) > limit:
             record_context_event("skipped")
             return PreparedMessages(None, 0, before, before)
 
-        after = estimate_tokens(out)
+        after = estimate_tokens(out, cpt)
         record_context_event("compacted")
         record_context_tokens_saved(max(0, before - after))
         return PreparedMessages(out, len(plan.dropped), before, after, summary_used=summary is not None)
