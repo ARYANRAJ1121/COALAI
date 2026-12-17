@@ -43,7 +43,7 @@ from coalai.reliability.tokens import calibrator, request_chars
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(bearer\s+)[^\s'\"\\]+"),
     re.compile(r"(?i)((?:x-api-key|api[-_]?key|authorization)['\"]?\s*[:=]\s*['\"]?)[^\s'\",\\]+"),
-    re.compile(r"\b(?:gsk|sk|coal_sk|coal)_[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\b(?:(?:gsk|sk|coal_sk|coal)_|sk-)[A-Za-z0-9_\-]{16,}"),
 )
 
 

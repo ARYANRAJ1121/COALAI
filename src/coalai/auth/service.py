@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -28,7 +29,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from coalai.cache.redis_client import redis_get, redis_set
+from coalai.cache.redis_client import redis_get, redis_incr_with_expire, redis_set
 from coalai.config import settings
 from coalai.db.models import ApiKey, Tenant
 from coalai.models.contracts import TenantContext, TenantQuotas
@@ -39,6 +40,16 @@ log = get_logger(__name__)
 
 # Redis key namespace for API key → TenantContext cache.
 _KEY_PREFIX = "coal:apikey:"
+
+# One counter per second of unknown-key lookups, shared by every gateway instance.
+_UNKNOWN_KEY_PREFIX = "coal:authfail:"
+
+
+class UnknownKeyError(COALAIError):
+    """The key hash is not in the database (as opposed to revoked, expired or suspended)."""
+
+    def __init__(self) -> None:
+        super().__init__(COALAIErrorType.AUTHENTICATION_FAILED, "Invalid API key")
 
 
 def _hash_key(raw_key: str) -> str:
@@ -120,10 +131,7 @@ async def _load_from_db(
         ) from exc
 
     if row is None:
-        raise COALAIError(
-            COALAIErrorType.AUTHENTICATION_FAILED,
-            "Invalid API key",
-        )
+        raise UnknownKeyError()
 
     api_key: ApiKey = row.ApiKey
     tenant: Tenant = row.Tenant
@@ -272,6 +280,39 @@ async def set_tenant_route_order(
     return len(key_hashes)
 
 
+def _unknown_key_counter_key() -> str:
+    return f"{_UNKNOWN_KEY_PREFIX}{int(time.time())}"
+
+
+async def _unknown_key_lookups_throttled() -> bool:
+    """
+    True when this second already saw too many lookups for keys that do not exist.
+
+    Every unknown key costs a database query and nothing else limits it, because rate limits
+    apply only after a key is accepted. This keeps a flood of random keys from using up the
+    connection pool. It fails open: if Redis is down the lookup goes ahead as before.
+    """
+    limit = settings.auth_failure_limit_per_second
+    if limit <= 0:
+        return False
+    raw = await redis_get(_unknown_key_counter_key(), use_case="auth_failure_throttle")
+    try:
+        return raw is not None and int(raw) >= limit
+    except (TypeError, ValueError):
+        return False
+
+
+async def _record_unknown_key_lookup() -> None:
+    if settings.auth_failure_limit_per_second <= 0:
+        return
+    try:
+        await redis_incr_with_expire(
+            _unknown_key_counter_key(), ttl_seconds=5, use_case="auth_failure_throttle"
+        )
+    except Exception:  # noqa: BLE001 - protection must never break authentication
+        log.warning("auth_failure_counter_failed")
+
+
 async def verify_api_key(
     raw_key: str,
     session: AsyncSession,
@@ -306,9 +347,20 @@ async def verify_api_key(
             # Corrupted cache entry — fall through to DB
             log.warning("auth_cache_corrupted", key_prefix=log_key_prefix, error=str(exc))
 
-    # 2. Query PostgreSQL (authoritative source)
+    # 2. Query PostgreSQL (authoritative source), unless a flood of unknown keys is under way
+    if await _unknown_key_lookups_throttled():
+        log.warning("auth_unknown_key_lookups_throttled")
+        raise COALAIError(
+            COALAIErrorType.RATE_LIMITED,
+            "Too many failed authentication attempts. Retry shortly.",
+            http_status=429,
+        )
     log.debug("auth_cache_miss_querying_db", key_prefix=log_key_prefix)
-    ctx, expires_at = await _load_from_db(key_hash, session)
+    try:
+        ctx, expires_at = await _load_from_db(key_hash, session)
+    except UnknownKeyError:
+        await _record_unknown_key_lookup()
+        raise
 
     # 3. Write back to Redis cache (fire-and-forget — cache write failure is acceptable)
     await redis_set(

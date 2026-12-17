@@ -97,6 +97,15 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     cache_ttl_seconds: int = 3600  # 1 hour default
 
+    # ── Abuse limits ──────────────────────────────────────────────────────────
+    # Largest request body accepted, in bytes (2 MiB). Larger bodies get a 413 before they are
+    # parsed. 0 disables the cap. A 128k-token prompt is roughly 0.5 MiB of text.
+    max_request_body_bytes: int = 2 * 1024 * 1024
+    # Unknown API keys cost a database lookup. After this many unknown-key lookups in one second
+    # (across all instances), further lookups for keys that are not cached get a 429 until the
+    # next second. Cached keys are unaffected. 0 disables the throttle.
+    auth_failure_limit_per_second: int = 20
+
     # Prometheus endpoint authentication. In Compose, use the mounted secret file.
     metrics_api_key: str = ""
     metrics_api_key_file: str = ""

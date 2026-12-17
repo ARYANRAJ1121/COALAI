@@ -24,6 +24,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+# Bounds that keep one request's validation cost small. Body size is capped separately.
+MAX_MESSAGES = 2000
+MAX_TOOLS = 128
+MAX_STOP_SEQUENCES = 16
+MAX_IDEMPOTENCY_KEY_LENGTH = 256
+
+
 # ── Request types ─────────────────────────────────────────────────────────────
 
 
@@ -51,21 +58,24 @@ class ChatCompletionRequest(BaseModel):
 
     model: str | None = Field(
         default=None,
+        max_length=256,
         description="Model to use. If omitted, the gateway uses the configured default.",
         examples=["llama3.2:3b"],
     )
-    messages: list[ChatMessage] = Field(..., min_length=1)
+    messages: list[ChatMessage] = Field(..., min_length=1, max_length=MAX_MESSAGES)
     stream: bool = False
     max_tokens: int | None = Field(default=None, ge=1, le=128_000)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     stop: list[str] | str | None = None
     seed: int | None = None
-    tools: list[dict[str, Any]] | None = None
+    tools: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_TOOLS)
     tool_choice: str | dict[str, Any] | None = None
     # OpenAI option: {"include_usage": true} adds a final stream chunk with token counts.
     stream_options: dict[str, Any] | None = None
     # COALAI extension: client-provided idempotency key for safe retries
-    idempotency_key: str | None = Field(default=None, alias="coalai_idempotency_key")
+    idempotency_key: str | None = Field(
+        default=None, alias="coalai_idempotency_key", max_length=MAX_IDEMPOTENCY_KEY_LENGTH
+    )
 
     @field_validator("messages")
     @classmethod
@@ -84,6 +94,8 @@ class ChatCompletionRequest(BaseModel):
         """Normalise stop to a list or None."""
         if isinstance(v, str):
             return [v]
+        if v is not None and len(v) > MAX_STOP_SEQUENCES:
+            raise ValueError(f"stop accepts at most {MAX_STOP_SEQUENCES} sequences")
         return v
 
     model_config = {"populate_by_name": True}

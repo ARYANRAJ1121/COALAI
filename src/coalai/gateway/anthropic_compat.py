@@ -27,12 +27,17 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from coalai.db.session import get_db_session
 from coalai.gateway import router as gateway
-from coalai.gateway.schemas import ChatCompletionRequest
+from coalai.gateway.schemas import (
+    MAX_MESSAGES,
+    MAX_STOP_SEQUENCES,
+    MAX_TOOLS,
+    ChatCompletionRequest,
+)
 from coalai.models.contracts import Message
 from coalai.observability.logging import get_logger
 from coalai.reliability.context import estimate_tokens
@@ -61,14 +66,14 @@ class UnsupportedContent(ValueError):
 class AnthropicMessagesRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    model: str
+    model: str = Field(max_length=256)
     max_tokens: int
-    messages: list[dict[str, Any]]
+    messages: list[dict[str, Any]] = Field(max_length=MAX_MESSAGES)
     system: str | list[dict[str, Any]] | None = None
     temperature: float | None = None
-    stop_sequences: list[str] | None = None
+    stop_sequences: list[str] | None = Field(default=None, max_length=MAX_STOP_SEQUENCES)
     stream: bool = False
-    tools: list[dict[str, Any]] | None = None
+    tools: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_TOOLS)
     tool_choice: dict[str, Any] | None = None
 
 

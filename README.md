@@ -455,7 +455,8 @@ An empty allowlist means the tenant can use every routable model. Changing a ten
 
 - **Multi-tenant governance.** Dual-window rate limits (RPM and RPD), database-backed model allowlists that apply to the models a request can be routed to, and instant API key revocation and tenant suspension, both evicted from the Redis cache immediately.
 - **Production request controls.** Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP and SSE draining on shutdown.
-- **Credential hygiene.** Provider keys are trimmed on load, and credentials are redacted from error text returned to callers.
+- **Credential hygiene.** Provider keys are trimmed on load, and credentials (Groq, OpenRouter, Anthropic and COALAI key formats, and `Bearer` or `x-api-key` values) are redacted from error text returned to callers.
+- **Abuse limits.** Request bodies over `MAX_REQUEST_BODY_BYTES` (2 MiB by default) get a `413` before they are read into memory, and a request may carry at most 2000 messages, 128 tools and 16 stop sequences. Lookups for API keys that do not exist are capped at `AUTH_FAILURE_LIMIT_PER_SECOND` (20 by default) across all instances, so a flood of random keys cannot use up the database connections. Keys that are already cached keep working during a flood. The API schema at `/openapi.json` is served only when `APP_DEBUG` is on.
 - **Observability.** Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
 
 </details>
@@ -475,12 +476,13 @@ An empty allowlist means the tenant can use every routable model. Changing a ten
 
 | What | How it was checked |
 |---|---|
-| Unit tests | **298** tests, no external services needed |
+| Unit tests | **322** tests, no external services needed |
 | Database migrations | All 6 apply, and the last two roll back and forward again, on a throwaway **Postgres 16** |
 | Ledger retention and budget query | Run against seeded data on that Postgres, including the index the planner chose |
 | Budget reservation | A real **Redis 7.4**: 10 concurrent $0.30 requests against a $1.00 limit let exactly 3 through, and it fails open when Redis is stopped |
 | Full stack | Gateway, Postgres, Redis and a local Ollama `llama3`: 20 checks passed, covering auth, caching, streaming, the ledger, idempotency, limits, allowlist, and the budget `402` |
 | Anthropic-format endpoint | The official Anthropic Python SDK against local models, including tool use on `llama3.1:8b` |
+| Abuse limits | A 30 MB upload with and without `Content-Length` gets a clean `413` from a real server, and 300 random keys against a real Postgres and Redis were mostly refused without a database lookup while a cached key kept working |
 
 These checks ran on local Docker containers and local models. They are not load tests, and they did not use Claude.
 
@@ -489,7 +491,7 @@ These checks ran on local Docker containers and local models. They are not load 
 ## Testing
 
 ```bash
-# Unit tests (298 tests, about 30s, no external dependencies required)
+# Unit tests (322 tests, about 35s, no external dependencies required)
 pytest tests/unit/ -v --tb=short
 
 # Integration tests (requires PostgreSQL and Redis)

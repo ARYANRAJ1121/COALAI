@@ -28,6 +28,7 @@ from coalai.config import settings
 from coalai.console.routes import router as console_router
 from coalai.db.session import close_db, init_db
 from coalai.gateway.anthropic_compat import router as anthropic_router
+from coalai.gateway.body_limit import RequestBodyLimitMiddleware
 from coalai.gateway.router import router
 from coalai.gateway.schemas import ErrorDetail, ErrorResponse
 from coalai.models.errors import COALAIError
@@ -287,11 +288,15 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
+        # The schema lists every route and field, so it is served only in debug mode.
+        openapi_url="/openapi.json" if settings.debug else None,
         lifespan=lifespan,
     )
 
     # Wrap CORS outside the drain middleware so shutdown rejections retain CORS headers.
     app.add_middleware(DrainMiddleware)
+    # Inside CORS, so a 413 still carries the CORS headers a browser client needs.
+    app.add_middleware(RequestBodyLimitMiddleware)
 
     # CORS middleware
     origins = [o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()]
