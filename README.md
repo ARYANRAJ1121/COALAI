@@ -498,18 +498,18 @@ pytest tests/integration/ -m integration -v
 
 <br>
 
-## Roadmap
+## Status
 
-| Phase | Milestone | Status | Key features |
-|---|---|---|---|
-| **Phase 1** | **Test foundation and provider verification** | ✅ Completed | OpenRouter adapter tests, regression suite, fallback verification |
-| **Phase 2** | **Model policy and tenant controls** | ✅ Completed | Daily RPD quotas, tenant model allowlist, idempotency protection, key revocation |
-| **Phase 3** | **Cost engine and ledger recovery** | ✅ Completed | Real-time token pricing, monthly budget caps, two-phase stream accounting, stale reconciler |
-| **Phase 4** | **Dynamic routing and API expansion** | ✅ Completed | `GET /v1/models` catalog, tool and function calling, explainable `routing_reason` |
-| **Phase 5** | **Caching and production hardening** | ⏳ In progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
-| **Phase 6** | **Operator experience** | ✅ Completed | Built-in web console, immediate tenant suspension, database-backed model allowlists |
-| **Phase 7** | **Routing and hosted deployment** | ✅ Completed | Per-company route order, per-request budget guard, allowlist applied to routing, Anthropic adapter (mock-tested), Render and Vercel deployment with a live demo |
-| **Phase 8** | **Cost and memory efficiency** | ✅ Completed | Budget reservation, context-window guard, learned token counts, compressed cache entries, ledger retention, opt-in caching for sampled requests, project memory tool |
+| Milestone | Status | Key features |
+|---|---|---|
+| **Test foundation and provider verification** | ✅ Completed | OpenRouter adapter tests, regression suite, fallback verification |
+| **Model policy and tenant controls** | ✅ Completed | Daily RPD quotas, tenant model allowlist, idempotency protection, key revocation |
+| **Cost engine and ledger recovery** | ✅ Completed | Real-time token pricing, monthly budget caps, two-phase stream accounting, stale reconciler |
+| **Dynamic routing and API expansion** | ✅ Completed | `GET /v1/models` catalog, tool and function calling, explainable `routing_reason` |
+| **Caching and production hardening** | ⏳ In progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
+| **Operator experience** | ✅ Completed | Built-in web console, immediate tenant suspension, database-backed model allowlists |
+| **Routing and hosted deployment** | ✅ Completed | Per-company route order, per-request budget guard, allowlist applied to routing, Anthropic adapter (mock-tested), Render and Vercel deployment with a live demo |
+| **Cost and memory efficiency** | ✅ Completed | Budget reservation, context-window guard, learned token counts, compressed cache entries, ledger retention, opt-in caching for sampled requests, project memory tool |
 
 ### Not yet built
 
