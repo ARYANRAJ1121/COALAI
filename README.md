@@ -42,7 +42,7 @@ print(reply.choices[0].message.content)
 | **Reliability** | Ordered provider chain with circuit breakers: Ollama, then Groq, then OpenRouter |
 | **Governance** | Per-tenant keys, rate limits per minute and per day, model allowlists that also limit routing, instant key revocation and tenant suspension |
 | **Per-company routing** | Each tenant can set its own provider order, including Anthropic (Claude) |
-| **Accountability** | Two-phase usage ledger in Postgres, with a reconciler for requests that never finished |
+| **Accountability** | Two-phase usage ledger in Postgres, with a reconciler for requests that never finished and optional monthly roll-up of old rows |
 | **Operations** | Prometheus `/metrics`, `/health`, `/ready`, structured JSON logs, W3C trace propagation |
 
 ---
@@ -78,6 +78,11 @@ Every production AI application runs into provider outages, rate limits, rising 
 - **Production request controls.** Configurable CORS origins, W3C `traceparent` propagation to providers, and graceful HTTP and SSE draining on shutdown.
 - **Credential hygiene.** Provider keys are trimmed on load, and credentials are redacted from error text returned to callers.
 - **Durable two-phase accounting.** Non-streaming requests persist before returning. Streaming requests insert a `PENDING` record before the first SSE chunk and finalize as `CONFIRMED`, `CANCELLED`, or `FAILED`.
+- **Budget reservation.** Before a provider call, the request's worst-case cost is held against the tenant's remaining monthly budget in Redis, so requests that overlap cannot overshoot the cap together. The hold is released when the call or stream ends and expires by itself if the process dies. If Redis is down, the older ledger-only check applies. Tested on a real Redis, including 10 concurrent requests.
+- **Context-window guard.** A route whose context window is too small for the conversation is skipped, so the request falls through to a larger model. Optionally, old turns are dropped, or summarized by a zero-cost local model, to fit. Both are off by default, and the response reports the tokens saved.
+- **Learned token counts.** Token estimates start from a fixed guess and then learn each model's real characters-per-token ratio from provider-reported usage, so budget checks and trimming are less wasteful (and safer for code and non-English text).
+- **Ledger retention.** Optional (`LEDGER_RETENTION_DAYS`, off by default): finished rows older than the window are folded into monthly totals per tenant, provider and model, then deleted in one atomic statement. The current month and in-progress rows are never touched. Run on a real Postgres in testing.
+- **Project memory for coding agents.** `scripts/project_memory.py` builds a small code graph plus markdown task, decision and rule files, so an agent starts a session with a short brief (a few hundred tokens) instead of re-reading the source.
 - **Observability.** Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
 
 ---
@@ -96,8 +101,8 @@ Every production AI application runs into provider outages, rate limits, rising 
    2  Rate limit          requests per minute and per day, fails closed
    3  Idempotency         duplicate and replay protection
    4  Model policy        tenant allowlist, model registry
-   5  Exact cache         deterministic requests only, fails open
-   6  Budget              monthly cap, 402 when used up
+   5  Exact cache         deterministic requests, or opt-in with X-COALAI-Cache: any; fails open
+   6  Budget              monthly cap, 402 when used up; worst-case cost reserved in Redis
    7  Route               tenant route order or the global chain, with circuit breakers
         ├── Ollama        local, $0.00
         ├── Groq          cloud fallback
@@ -393,7 +398,7 @@ An empty allowlist means the tenant can use every routable model. Changing a ten
 COALAI maintains high test coverage with fast, self-contained unit tests and database-backed integration suites:
 
 ```bash
-# Run unit tests (227 tests, about 30s, no external dependencies required)
+# Run unit tests (280 tests, about 30s, no external dependencies required)
 pytest tests/unit/ -v --tb=short
 
 # Run integration tests (requires PostgreSQL & Redis)
@@ -413,6 +418,7 @@ pytest tests/integration/ -m integration -v
 | **Phase 5** | **Caching & Production Hardening** | ⏳ In Progress | Exact cache with savings metrics, Redis-shared circuit state, CORS, W3C trace propagation, and shutdown draining; full OpenTelemetry spans remain |
 | **Phase 6** | **Operator Experience** | ✅ Completed | Built-in web console, immediate tenant suspension, database-backed model allowlists |
 | **Phase 7** | **Routing and Hosted Deployment** | ✅ Completed | Per-company route order, per-request budget guard, allowlist applied to routing, Anthropic adapter (mock-tested), Render and Vercel deployment with a live demo |
+| **Phase 8** | **Cost and Memory Efficiency** | ✅ Completed | Budget reservation, context-window guard, learned token counts, compressed cache entries, ledger retention, opt-in caching for sampled requests, project memory tool |
 
 ### Not yet built
 
@@ -421,11 +427,12 @@ pytest tests/integration/ -m integration -v
 - Embeddings endpoint
 - Admin UI for tenant management (the CLI covers this for now)
 - Pricing for Groq models beyond `openai/gpt-oss-120b` and `openai/gpt-oss-20b`
-- Budget reservation: two concurrent requests can both pass the monthly budget check today
 - Claude pricing: a tenant with a monthly budget is refused on Claude routes until rates are configured
-- Live testing of the Anthropic adapter (it passes mock tests only)
+- Live testing of the Anthropic adapter (it passes mock tests only; a check script is ready in `scripts/check_anthropic.py`, and it needs an Anthropic API key)
 - An Anthropic-format endpoint so tools such as Claude Code can connect through COALAI
 - An OpenAI adapter
+- Exact provider tokenizers (token counts are learned estimates)
+- Streaming requests do not yet feed the learned token counts
 
 ---
 

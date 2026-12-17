@@ -438,7 +438,7 @@
 <section style="padding:110px 0 40px">
   <div class="wrap">
     <div class="glass stats reveal">
-      <div class="stat"><div class="num"><span data-count="218">0</span></div><p>Unit tests passing</p></div>
+      <div class="stat"><div class="num"><span data-count="280">0</span></div><p>Unit tests passing</p></div>
       <div class="stat"><div class="num"><span data-count="3">0</span><em>+</em></div><p>Providers with fallback</p></div>
       <div class="stat"><div class="num"><span data-count="2">0</span></div><p>Providers live-tested end to end</p></div>
       <div class="stat"><div class="num"><span data-count="5">0</span><em>min</em></div><p>Ledger reconciliation cycle</p></div>
@@ -524,7 +524,7 @@
         <div class="glass step"><div class="n">01</div><div><h4>Check the key</h4><p>The key is hashed and looked up. Revoked or suspended keys are rejected right away.</p></div></div>
         <div class="glass step"><div class="n">02</div><div><h4>Rate and quota check</h4><p>Per-minute and per-day limits are checked atomically in Redis. If Redis is down, the request is refused.</p></div></div>
         <div class="glass step"><div class="n">03</div><div><h4>Model allowlist</h4><p>The requested model and every route target must be on the tenant's list.</p></div></div>
-        <div class="glass step"><div class="n">04</div><div><h4>Exact-match cache</h4><p>Served from cache only when the answer is deterministic: temperature 0 or a fixed seed.</p></div></div>
+        <div class="glass step"><div class="n">04</div><div><h4>Exact-match cache</h4><p>Served from cache when the answer is deterministic (temperature 0 or a fixed seed), or when the caller opts in with a header.</p></div></div>
         <div class="glass step"><div class="n">05</div><div><h4>Budget, then provider</h4><p>Worst-case cost must fit the monthly budget. The first healthy provider gets the call, and the next takes over if it fails.</p></div></div>
         <div class="glass step"><div class="n">06</div><div><h4>Record the cost</h4><p>The call is written as pending, then confirmed or cancelled. The response returns with provider, model, fallback, and cost.</p></div></div>
       </div>
@@ -589,7 +589,9 @@
     <div class="status-grid">
       <div class="glass card reveal"><span class="pill live">Live-tested</span><h3>Ollama and Groq</h3><p>Chat, streaming, usage, fallback, and budget checks were run against these providers.</p></div>
       <div class="glass card reveal"><span class="pill mock">Mock-tested</span><h3>Anthropic (Claude)</h3><p>The adapter passes its unit tests but has not run against the live API yet.</p></div>
-      <div class="glass card reveal"><span class="pill todo">Next</span><h3>Budget reservation</h3><p>Two concurrent requests can both pass the budget check today. Reserving the cost up front fixes this.</p></div>
+      <div class="glass card reveal"><span class="pill live">Tested on Redis</span><h3>Budget reservation</h3><p>Overlapping requests hold their worst-case cost up front, so they cannot overshoot the monthly cap together. Tested with 10 concurrent requests on a real Redis.</p></div>
+      <div class="glass card reveal"><span class="pill live">Tested on Postgres</span><h3>Old ledger rows</h3><p>Optional retention folds old rows into monthly totals so the ledger does not grow forever. Run on a real Postgres.</p></div>
+      <div class="glass card reveal"><span class="pill todo">Next</span><h3>Exact token counts</h3><p>Token counts are learned estimates today, taken from each provider's reported usage. Exact tokenizers per model come next.</p></div>
       <div class="glass card reveal"><span class="pill todo">Next</span><h3>Claude Code endpoint</h3><p>An Anthropic-format API so Claude Code can connect through COALAI. Not built yet.</p></div>
     </div>
   </div>
