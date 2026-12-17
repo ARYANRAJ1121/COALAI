@@ -39,6 +39,7 @@ from coalai.gateway import pipeline
 from coalai.gateway.schemas import (
     ChatCompletionChoice,
     ChatCompletionChunk,
+    ChatCompletionUsageChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatCompletionResponseMessage,
@@ -124,6 +125,9 @@ def _filter_targets_by_allowlist(
 def _extract_bearer_token(request: Request) -> str:
     """Extract bearer token from Authorization header. Raises COALAIError on failure."""
     auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith(_BEARER_PREFIX) and request.headers.get("x-api-key"):
+        # Anthropic-style clients send the key in x-api-key.
+        return request.headers["x-api-key"].strip()
     if not auth_header.startswith(_BEARER_PREFIX):
         raise COALAIError(
             COALAIErrorType.AUTHENTICATION_FAILED,
@@ -334,6 +338,7 @@ async def chat_completions(
         # Stage 1: Build pipeline context
         ctx = pipeline.build_context(req, traceparent=request.headers.get("traceparent"))
         ctx.cache_opt_in = request.headers.get("x-coalai-cache", "").strip().lower() == "any"
+        ctx.include_stream_usage = bool((req.stream_options or {}).get("include_usage"))
 
         # Stage 2: Auth — after this, tenant_id is bound to log context
         await pipeline.run_auth(ctx, raw_key, session)
@@ -695,6 +700,17 @@ async def _handle_streaming(
                     ctx.stream_output_tokens = chunk.output_tokens
 
             ctx.provider_completed_at = utcnow()
+            if ctx.include_stream_usage:
+                usage_chunk = ChatCompletionUsageChunk(
+                    id=f"chatcmpl-{ctx.request_id}",
+                    model=selected_model,
+                    usage=UsageInfo(
+                        prompt_tokens=actual_input_tokens or estimated_input_tokens,
+                        completion_tokens=actual_output_tokens,
+                        total_tokens=(actual_input_tokens or estimated_input_tokens) + actual_output_tokens,
+                    ),
+                )
+                yield f"data: {usage_chunk.model_dump_json()}\n\n"
             yield "data: [DONE]\n\n"
         except asyncio.CancelledError:
             outcome = "cancelled"

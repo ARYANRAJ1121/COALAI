@@ -248,6 +248,8 @@ class PipelineContext:
 
     # ── Set by cache module ──────────────────────────────────────────────────
     exact_cache_hit: bool = False
+    # Client asked for token usage in the final stream chunk (stream_options.include_usage).
+    include_stream_usage: bool = False
     # Client sent X-COALAI-Cache: any, so sampled (temperature > 0) answers may be cached.
     cache_opt_in: bool = False
 

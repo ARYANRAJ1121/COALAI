@@ -592,7 +592,7 @@
       <div class="glass card reveal"><span class="pill live">Tested on Redis</span><h3>Budget reservation</h3><p>Overlapping requests hold their worst-case cost up front, so they cannot overshoot the monthly cap together. Tested with 10 concurrent requests on a real Redis.</p></div>
       <div class="glass card reveal"><span class="pill live">Tested on Postgres</span><h3>Old ledger rows</h3><p>Optional retention folds old rows into monthly totals so the ledger does not grow forever. Run on a real Postgres.</p></div>
       <div class="glass card reveal"><span class="pill todo">Next</span><h3>Exact token counts</h3><p>Token counts are learned estimates today, taken from each provider's reported usage. Exact tokenizers per model come next.</p></div>
-      <div class="glass card reveal"><span class="pill todo">Next</span><h3>Claude Code endpoint</h3><p>An Anthropic-format API so Claude Code can connect through COALAI. Not built yet.</p></div>
+      <div class="glass card reveal"><span class="pill live">Tested locally</span><h3>Anthropic-format endpoint</h3><p>An Anthropic-style API (/v1/messages) so the Anthropic SDKs and tools like Claude Code can connect through COALAI. Tested with the official SDK against a local model. Tool calls are unit-tested only.</p></div>
     </div>
   </div>
 </section>

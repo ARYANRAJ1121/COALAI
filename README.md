@@ -83,6 +83,7 @@ Every production AI application runs into provider outages, rate limits, rising 
 - **Learned token counts.** Token estimates start from a fixed guess and then learn each model's real characters-per-token ratio from provider-reported usage, so budget checks and trimming are less wasteful (and safer for code and non-English text).
 - **Ledger retention.** Optional (`LEDGER_RETENTION_DAYS`, off by default): finished rows older than the window are folded into monthly totals per tenant, provider and model, then deleted in one atomic statement. The current month and in-progress rows are never touched. Run on a real Postgres in testing.
 - **Project memory for coding agents.** `scripts/project_memory.py` builds a small code graph plus markdown task, decision and rule files, so an agent starts a session with a short brief (a few hundred tokens) instead of re-reading the source.
+- **Anthropic-format endpoint.** `POST /v1/messages` (streaming and buffered, tool use, system prompts) and `POST /v1/messages/count_tokens` let the Anthropic SDKs and tools that speak that format use COALAI, with the same auth, limits, budget, routing and ledger. A model name starting with `claude` routes as `default`, and the response names the model that really answered. Images are refused. Tested with the official Anthropic Python SDK against a local `llama3`.
 - **Observability.** Prometheus `/metrics`, `/health`, and `/ready` probes with structured JSON logs.
 
 ---
@@ -296,6 +297,22 @@ curl http://localhost:8000/v1/models \
 
 ---
 
+### Anthropic-format endpoint
+
+```python
+import anthropic
+
+client = anthropic.Anthropic(base_url="https://your-gateway.example.com", api_key="coal_sk_...")
+reply = client.messages.create(
+    model="claude-sonnet-5-5",   # any claude-* name routes as "default"
+    max_tokens=200,
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(reply.content[0].text, reply.model)   # reply.model is the model that actually answered
+```
+
+Both `x-api-key` and `Authorization: Bearer` work, so tools configured with `ANTHROPIC_BASE_URL` (and a token or key) can point at COALAI. Images and documents are not supported. Errors use Anthropic's error format.
+
 ## Error Handling & Status Codes
 
 All errors return structured JSON with an `error_type`, descriptive `message`, and correlation `request_id`:
@@ -398,7 +415,7 @@ An empty allowlist means the tenant can use every routable model. Changing a ten
 COALAI maintains high test coverage with fast, self-contained unit tests and database-backed integration suites:
 
 ```bash
-# Run unit tests (280 tests, about 30s, no external dependencies required)
+# Run unit tests (298 tests, about 30s, no external dependencies required)
 pytest tests/unit/ -v --tb=short
 
 # Run integration tests (requires PostgreSQL & Redis)
@@ -429,7 +446,7 @@ pytest tests/integration/ -m integration -v
 - Pricing for Groq models beyond `openai/gpt-oss-120b` and `openai/gpt-oss-20b`
 - Claude pricing: a tenant with a monthly budget is refused on Claude routes until rates are configured
 - Live testing of the Anthropic adapter (it passes mock tests only; a check script is ready in `scripts/check_anthropic.py`, and it needs an Anthropic API key)
-- An Anthropic-format endpoint so tools such as Claude Code can connect through COALAI
+- Tool calls through `/v1/messages` against a real model (translation is unit-tested, and the only local model tried, `llama3`, does not support tools)
 - An OpenAI adapter
 - Exact provider tokenizers (token counts are learned estimates)
 - Streaming requests do not yet feed the learned token counts

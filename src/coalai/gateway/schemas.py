@@ -62,6 +62,8 @@ class ChatCompletionRequest(BaseModel):
     seed: int | None = None
     tools: list[dict[str, Any]] | None = None
     tool_choice: str | dict[str, Any] | None = None
+    # OpenAI option: {"include_usage": true} adds a final stream chunk with token counts.
+    stream_options: dict[str, Any] | None = None
     # COALAI extension: client-provided idempotency key for safe retries
     idempotency_key: str | None = Field(default=None, alias="coalai_idempotency_key")
 
@@ -167,6 +169,16 @@ class ChatCompletionChunk(BaseModel):
     object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
     model: str
     choices: list[StreamingChoice]
+
+
+class ChatCompletionUsageChunk(BaseModel):
+    """Final streaming chunk that carries token usage (OpenAI's include_usage form)."""
+
+    id: str
+    object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
+    model: str
+    choices: list[StreamingChoice] = []
+    usage: UsageInfo
 
 
 # ── Model listing types ───────────────────────────────────────────────────────
